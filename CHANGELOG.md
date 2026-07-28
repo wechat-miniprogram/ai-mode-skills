@@ -9,6 +9,21 @@
 
 ## wxa-skills-generate
 
+### [0.2.2] - 2026-07-22
+
+#### ✨ 新增
+
+- **敏感接口安全护栏**：会产生不可逆副作用的接口（注销/删除/解绑/解散/踢出/退出等）默认不收集为原子能力（硬约束）——判定原则（不可逆状态变更 / 资金流出平台；注：支付/下单/购买/充值不算敏感）、关键词提示清单、处理方式（跳过不选并标 `skipped: "destructive"`）。用户明确要求时才收集，destructive 标记落 `probe/plan.json`（`destructive: true` + `destructiveReason`，probe 据此跳过），**不写入 mcp.json**（最终产物纯净）。SKILL.md 阶段 2 功能识别 + 阶段 4.2 + `RUNTIME_PROBE.md` 同步
+- **merged-result.json v1 schema**：`references/RUNTIME_PROBE.md` §5.2 新增明确 JSON schema 定义——顶层 `mergedAt`/`project`/`probeExecuted` + `apis` 对象（api_name 为 key，非数组），每个 api 含 `title`/`source`/`verified`/`authRefs`/`request`/`inputSchema`/`response{pendingProbe,fields,sampleSource}`；三种 probe 状态（成功/失败/跳过）的字段取值表；禁止项（apis 数组、中文名 key、outputStructure 旧字段名）。消除此前新旧两种不兼容结构并存的歧义
+- **check-artifacts.mjs 结构校验升级**：新增 `checkMergedResult` 函数，阶段 3 merged-result 从"仅验存在+能解析"升级为 v1 schema 结构校验（顶层 `mergedAt` + `apis` 对象非数组 + 每个 api 的 `verified`/`request`/`response`/`pendingProbe`）；阶段 3 新增 `probeExecuted === true` 校验（判断 automator 是否实际运行过，`false`/缺失则报缺失并提示 `probeSkipReason`）；阶段 3 probe run 文件从"仅验存在"升级为内容校验（`results[]` 含至少一个 `ok`/`partial` 状态，防手写空文件/仅静态分析）；阶段 5 新增 mcp.json `apis[].name` 与 merged-result `apis` key 一致性校验（mcp.json 的 name 不在 merged-result 则报缺失）
+- **probe.mjs 合并 auto 模式**：将 `run-probe.mjs` 合并进 `probe.mjs`，默认 `--mode auto` 自动完成 `cli open` → `cli auto --auto-port` → 端口检查 → `probe --mode connect`，失败自动重试 3 轮；`--mode connect` 跳过 cli open/auto（需预先拉起）；`--mode launch` 保留。模型只需跑 `node scripts/probe.mjs --project <path> --plan <plan.json>` 一条命令。SKILL.md 阶段 3.7 + `RUNTIME_PROBE.md` §四 同步
+
+#### ♻️ 变更
+
+- **敏感接口关键词清单精简**：移除资金流出类（`withdraw`/提现/`transfer`/转账/`refund`/退款，因支付/下单/购买/充值不算敏感），统一格式去掉下划线后缀（`close_`/`cancel_`/`quit_`/`exit_` → `close`/`cancel`/`quit`/`exit`），新增"移出"/"取消"
+- **阶段 5.8 字段忠实自检对齐**：比对对象从模糊的"probe 真实响应字段集"明确为 `merged-result.json` 中该 api 的 `response.fields`
+- **handoff.query 类型从对象改为 string**：`handoff.query` 从对象（键值对，如 `{ drugId }`）改为 **string**（query 字符串，如 `'drugId=xxx'`），原样注入接力页 `onLoad(query)` 与 `wx.onAgentHandoff` 回调（宜短）。平台路由逻辑同步更新——`handoff.query`（string）原样注入 `onLoad(query)` 与 `wx.onAgentHandoff` 回调，通过 `wx.onAgentHandoff` 按 `pageId` 投递 `payload`。同步更新 `SKILL.md` D.6（handoff 字段说明 + 阶段 5.2 返回值格式 + 接力页 `onLoad` 消费方式）、`CODE_TEMPLATES.md`（handoff 接力页模板示例 + `wx.onAgentHandoff` 回调 `query` 参数描述）
+
 ### [0.2.1] - 2026-07-17
 
 #### ✨ 新增
@@ -96,6 +111,18 @@
 ---
 
 ## wxa-skills-validate
+
+### [0.2.2] - 2026-07-22
+
+#### ✨ 新增
+
+- **新增 V019 校验 - 敏感接口初筛待模型判断**：两阶段判定——脚本初筛（`matchKeyword` 扫 mcp.json name/description 命中 `DESTRUCTIVE_KEYWORDS`，产候选写入 `cli-agent-run/destructive-manifest.json`，`destructive:null` 待判断，error 级阻断 build）+ 模型判断（编辑 manifest 填 `destructive:true`/`false` + `destructiveReason`，重跑 V019 保留判断、无 null 则 pass）。脚本负责不漏（关键词初筛），模型负责不误伤（语义判断）。同步更新 `references/VALIDATE_RULES.md`（V019 节 + 目录 + 映射表）、`SKILL.md`（阶段 3 第 1 步 + 阶段 4 硬约束 + 修复决策表新增 T-destructive 类型）
+
+#### ♻️ 变更
+
+- **敏感接口拦截架构**：`execute.mjs` 的 `isDestructiveApi`（`lib.mjs`）改为优先读 `cli-agent-run/destructive-manifest.json`（V019 产物）：`destructive=true` 拦截 / `false` 放行 / `null` 拦截（待判断，安全第一）/ 接口不在 manifest 放行（V019 已扫过不命中）；manifest 不存在时回退关键词判定。`_meta.destructive` 从 mcp.json 移除（最终产物纯净），生成阶段 destructive 标记改落 `probe/plan.json`（probe 跳过用）。`DESTRUCTIVE_KEYWORDS` 精简——移除资金流出类，统一格式去下划线后缀，新增"移出"/"取消"。`execute --confirm-destructive` 放行机制不变
+- **规则范围 V001~V018 → V001~V019**
+- **V018 适配 handoff.query string 类型**：因 `handoff.query` 从对象改为 string，V018 校验从"提取对象 key 集合"改为"解析 string 参数名集合"；跳过条件（空 string `''` 或无参数名）、典型 fail/修复示例（`query: 'matchId=' + params.matchId`）、映射表描述同步更新
 
 ### [0.2.1] - 2026-07-17
 

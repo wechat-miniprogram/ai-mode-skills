@@ -1,4 +1,4 @@
-# validate.mjs 内置规则详解（V001~V018）
+# validate.mjs 内置规则详解（V001~V019）
 
 > 本文件列出 `scripts/validate.mjs` 内置的所有校验规则。当 `validate-report.json` 中出现未知的 `id` 时按本文定位。
 >
@@ -27,6 +27,7 @@
   - [V016 app.json 的 agent.skills[].description 必须存在且非空](#v016-appjson-的-agentskillsdescription-必须存在且非空)
   - [V017 handoff 接力页 pagePath 校验](#v017-handoff-接力页-pagepath-校验)
   - [V018 handoff query 参数名与接力页 onLoad 一致性](#v018-handoff-query-参数名与接力页-onload-一致性)
+  - [V019 敏感接口初筛待模型判断](#v019-敏感接口初筛待模型判断)
 - [规则与错误类型映射](#规则与错误类型映射)
 
 ---
@@ -251,13 +252,13 @@
 
 - **阶段**：`registration`，**级别**：`error`
 
-对声明了 `_meta.ui.pagePath` 且返回值 `handoff.query` 含**非空 key** 的接口，读取接力页 JS 文件，检查 `handoff.query` 的每个 key 是否在其中作为属性被引用。
+对声明了 `_meta.ui.pagePath` 且返回值 `handoff.query` 含**非空参数名** 的接口，读取接力页 JS 文件，检查 `handoff.query` 的每个参数名是否在其中作为属性被引用。
 
-**背景**：handoff 的 `query` 会被框架序列化为 URL query string 传给接力页 `onLoad(options)`。如果 `handoff.query` 的 key 与页面实际读取的参数名不一致（如 handoff 传 `matchId` 但页面读 `uni_id`），用户点卡片进接力页时 handoff 意图丢失——页面拿不到预期参数，展示错误内容或空白。
+**背景**：handoff 的 `query`（string，如 `'drugId=xxx'`）会被框架原样注入接力页 `onLoad(query)` 与 `wx.onAgentHandoff` 回调。如果 `handoff.query` 的参数名与页面实际读取的参数名不一致（如 handoff 传 `matchId` 但页面读 `uni_id`），用户点卡片进接力页时 handoff 意图丢失——页面拿不到预期参数，展示错误内容或空白。
 
 **检查项**：
 
-1. 接口实现文件中提取 `handoff.query` 的 key 集合（空对象 `{}` → 跳过）
+1. 从接口实现文件中提取 `handoff.query` 的 string 值，解析出参数名集合（空 string `''` → 跳过）
 2. 读取 `<projectRoot>/<pagePath>.js`（接力页 JS）
 3. 在接力页 JS 中搜索 `.<key>` 或 `['<key>']` 模式（不依赖 onLoad 参数名：key 不作为属性出现即说明页面未消费）
 4. 若**全部** key 均未被引用 → error（参数名不匹配或页面忽略 handoff query）
@@ -266,16 +267,66 @@
 **跳过条件**（不报 error，输出 pass）：
 
 - 接口无 `pagePath`（V017 管）
-- `handoff.query` 为空对象 `{}` 或无 key（无参接力）
+- `handoff.query` 为空 string `''` 或无参数名（无参接力）
 - 接力页 JS 文件不存在（V017 管页面存在性）
-- `handoff.query` 不是对象字面量（如变量引用，无法静态提取 key）
+- `handoff.query` 不是 string 字面量（如变量引用，无法静态提取参数名）
 
 **典型 fail**：
 
-- `searchPlayers` 返回 `handoff: { query: { matchId: params.matchId } }`，接力页 `uni_match.js` 的 `onLoad: function(t)` 读取 `t.uni_id`——`t.matchId` 未出现在文件中 → error
-- `viewMatchScorecard` 返回 `handoff: { query: { matchId: params.matchId } }`，接力页 `ScoreCard.js` 的 `onLoad: function(a)` 完全不读 query——`a.matchId` 未出现在文件中 → error
+- `searchPlayers` 返回 `handoff: { query: 'matchId=' + params.matchId }`，接力页 `uni_match.js` 的 `onLoad: function(t)` 读取 `t.uni_id`——`t.matchId` 未出现在文件中 → error
+- `viewMatchScorecard` 返回 `handoff: { query: `matchId=${params.matchId}` }`，接力页 `ScoreCard.js` 的 `onLoad: function(a)` 完全不读 query——`a.matchId` 未出现在文件中 → error
 
-**典型修复**：读接力页 `onLoad` 确认其读取的参数名，将 `apis/<name>.js` 中 `handoff.query` 的 key 改为页面实际读取的名称。例如 `handoff: { query: { matchId: params.matchId } }` → `handoff: { query: { uni_id: params.matchId } }`（当页面读 `t.uni_id` 时）。
+**典型修复**：读接力页 `onLoad` 确认其读取的参数名，将 `apis/<name>.js` 中 `handoff.query` 的参数名改为页面实际读取的名称。例如 `handoff: { query: 'matchId=' + params.matchId }` → `handoff: { query: 'uni_id=' + params.matchId }`（当页面读 `t.uni_id` 时）
+
+---
+
+### V019 敏感接口初筛待模型判断
+
+- **阶段**：`registration`，**级别**：`error`
+- **类型**：项目级校验（仅执行一次，不按 skill 目录循环）
+
+会产生**不可逆副作用**的敏感接口（注销/删除/解绑/解散/踢出/退出等）在 execute 阶段默认拒绝执行。本规则做**两阶段判定**：脚本初筛 + 模型判断。
+
+**脚本初筛**（`checkV019` 自动）：扫描所有 `mcp.json`，把 `name`/`description` 命中 `DESTRUCTIVE_KEYWORDS` 的接口写入 `cli-agent-run/destructive-manifest.json`，每个候选 `destructive: null`（待判断）。有 `null` → 报 **error**（阻断 build），逼模型判断。
+
+**模型判断**（人工/模型编辑 manifest）：逐个候选填 `destructive` 为 `true`（真敏感，execute 跳过）或 `false`（误判，execute 放行）+ `destructiveReason`。填完重跑 validate，V019 读 manifest 保留已有判断、检查无 `null` → pass。
+
+**关键词清单**（定义于 `scripts/lib.mjs` 的 `DESTRUCTIVE_KEYWORDS`）：
+[
+  "logoff", "logout", "注销", "销户", "close",
+  "cancel", "delete", "删除", "remove", "移除", "移出", "取消", "清空", "clear",
+  "unbind", "解绑", "unsubscribe", "退订",
+  "dissolve", "解散", "kick", "踢出", "quit", "exit", "退出",
+]
+
+**manifest 结构**：
+
+```jsonc
+{
+  "generatedAt": "2026-07-22T...Z",
+  "project": "<abs-path>",
+  "apis": [
+    {
+      "skill": "demo", "apiName": "deleteAccount",
+      "hitKeyword": "delete", "hitField": "name",
+      "destructive": null,          // null=待判断(脚本初筛) / true=真敏感 / false=误判(模型填)
+      "destructiveReason": ""       // 模型填的判断理由
+    }
+  ]
+}
+```
+
+**execute 如何读 manifest**（`isDestructiveApi`）：manifest 存在时以 manifest 为准（不回退关键词）：`destructive=true` → exit 3 拒绝；`destructive=false` → 放行；`destructive=null` → 拒绝（待判断，安全第一）；接口不在 manifest → 放行（V019 已扫过，不命中关键词）。manifest 不存在时回退关键词判定。
+
+**典型流程**：
+
+1. 首次跑 validate → V019 初筛，`deleteAccount`/`getDeletedOrders` 命中 `delete`，manifest 落盘 `destructive:null`，报 error
+2. 模型编辑 manifest：`deleteAccount` → `destructive:true`+"注销账号不可逆"；`getDeletedOrders` → `destructive:false`+"只读查询"
+3. 重跑 validate → V019 保留判断，无 null → pass；execute 时 `deleteAccount` 拦截、`getDeletedOrders` 放行
+
+**典型修复**：编辑 `cli-agent-run/destructive-manifest.json`，将 `destructive:null` 填为 `true`+`destructiveReason`（真敏感）或 `false`+`destructiveReason`（误判如只读查询）。
+
+> **设计说明**：脚本只做关键词初筛（不漏），模型做语义判断（不误伤）。`_meta.destructive` 不放 `mcp.json`（最终产物纯净）；生成阶段 destructive 标记写 `probe/plan.json`（probe 跳过用）；校验阶段 V019 初筛 + 模型判断落盘 manifest，execute 读 manifest。`validate` 不依赖 `.ai-mode-skills/`，保持独立性。
 
 ---
 
@@ -295,7 +346,8 @@
 | V014 | T1 命名/结构 | `SKILL.md` 文件名严格大写 |
 | V016 | T-skill-description skill 描述缺失 | 在 `app.json` 的 `agent.skills[]` 中为该条目补 `description` 字段 |
 | V017 | T-handoff 接力页配置错误 | 修正 `_meta.ui.pagePath`（以 `/` 开头、不含 query、页面真实存在）；补返回值 `handoff` |
-| V018 | T-handoff-query handoff query 参数名不匹配 | 读接力页 onLoad 确认参数名，将 handoff.query 的 key 改为页面实际读取的名称 |
+| V018 | T-handoff-query handoff query 参数名不匹配 | 读接力页 onLoad 确认参数名，将 handoff.query 的参数名改为页面实际读取的名称 |
+| V019 | T-destructive | 编辑 manifest 填 `destructive=true`（真敏感）/`false`（误判）+ `destructiveReason` |
 
 ---
 

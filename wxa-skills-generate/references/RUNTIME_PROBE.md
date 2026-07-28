@@ -10,13 +10,12 @@
 
 > **probe 和 agent 无关 **：probe 只用普通开发者工具的**自动化能力**（`cli auto` + `miniprogram-automator`，在源项目运行时覆写 `wx.request` 抓真实响应），跑的是**源项目**、与 `skills/` 分包和 agent 模式无关。只要普通开发者工具能打开源项目、开启服务端口，probe 就能跑。不要因为担心 agent 权限而跳过 probe。
 
-阶段 3 选出的每个原子接口所用的业务 api，全部进 plan 探测。无任何免探判定，不看置信度，不看响应字段是否看起来可推断。只探这些原子接口对应的 api，不探源项目其余无关请求。
+probe 失败时**禁止自行回退静态**：先按 §四 多轮重试；连续 ≥3 轮仍失败则**必须停下告知用户**"probe 未执行，接口响应结构未经真机验证，请协助排查环境"，等待用户明确同意后才可回退。**模型不得自行决定"环境不可用"**——必须实际执行 `cli open` / `cli auto` / `probe.mjs` 并贴出输出，由输出证明环境确实不可用。回退后保留 `response.pendingProbe`、`merged-result.json` 标 `verified:false`、生成代码顶部标 `[ai-mode:UNVERIFIED]`（见 §四 失败处理、§六 原则 5）。
 
-静态分析只负责选出哪些 api、生成 trigger plan、给出 method 与鉴权与 URL 路径。probe 负责抓真实 URL 与真实响应结构并落盘。
+> **⚠️ 敏感接口默认跳过（硬约束）**：会产生不可逆副作用的接口（`probe/plan.json` 对应 api 项标 `"destructive": true`，或名称/描述命中敏感关键词：注销/删除/解绑/解散/踢出等）**在 probe 全量遍历中一律跳过**（`probe-lib.mjs` 内置硬拦截，`status=skipped_destructive`，不导航、不触发交互），不计入失败数。probe 在**源项目真实环境**触发交互，注销/删除类接口一旦触发即造成真实且不可逆的后果
+> 若确需 probe 某个敏感接口，须在该 plan 项显式写 `"confirmDestructive": true` 单独解锁，且应由用户明确要求。**严禁**在全量 plan / loop 排查中批量放行敏感接口。同理，`cli agent tool` / `execute.mjs` 执行单个敏感接口须带 `--confirm-destructive`（见 wxa-skills-validate SKILL）。
 
-目标：静态分析对响应字段名、类型、嵌套层级常判错，透传、模板隐式消费、聚合分组都会导致层级错位。响应结构一律以 probe 抓到的真实样本为准。
-
-probe 失败时**不得静默回退**：先按 §四 多轮重试；连续 ≥3 轮仍失败则①显式提醒用户 probe 未执行、接口未经真机验证；②保留 `response.pendingProbe`、`merged-result.json` 该 api 标 `verified:false`；③用户确认后回退静态猜测，生成代码顶部标 `[ai-mode:UNVERIFIED]`（见 §四 失败处理、§六 原则 5）。
+**probe 也用于捕获运行时动态信息**：如果 URL / header / 签名参数在源码中是运行时拼接的（如 `baseUrl` 由 `getApp().globalData` 动态返回、签名由运行时函数计算），静态分析无法确定真实值时，用 `kind: "evaluate"` trigger 在运行时直接取值，或 `kind: "request"` trigger 直接发请求捕获真实 URL + 参数。probe run 中的 `request.url` / `request.header` / `request.data` 即为真实运行时值，回填到 `merged-result.json` 的 `request` 字段供阶段 4 使用。
 
 ---
 
@@ -41,7 +40,7 @@ probe 失败时**不得静默回退**：先按 §四 多轮重试；连续 ≥3 
 | 微信开发者工具 | 已安装、已登录、「设置 → 安全设置 → 服务端口」已开启（服务端口是 IDE HTTP 服务） |
 | `miniprogram-automator` | 安装到 skill 的 `scripts/` 目录（**禁止装到源项目**） |
 | CLI 路径 | 环境变量 `WX_CLI_PATH` 或平台默认路径；不存在则通过 `--cli-path` 指定 |
-| automator 端口 | `cli auto --auto-port` 拉起的 **WebSocket 端口**（默认 `9420`），**与服务端口是两个不同的东西**：服务端口是 IDE HTTP 服务，automator 端口（9420）是自动化协议的 WS 端口。端口被 TCP LISTEN ≠ automator 服务就绪——残留进程会占着端口但不响应协议消息，导致 `connect` 成功但 `evaluate` timeout。必须用 `cli auto --project <源项目> --auto-port 9420` 干净拉起 |
+| automator 端口 | `cli auto --auto-port` 拉起的 WebSocket 端口（默认 `9420`），与服务端口不同。`probe.mjs --mode auto` 自动拉起并检查端口 |
 
 ---
 
@@ -58,49 +57,17 @@ probe 失败时**不得静默回退**：先按 §四 多轮重试；连续 ≥3 
 
 ### 推荐执行顺序
 
-> 🔴 **`cli auto` 必须带 `--project <源项目>`**。只跑 `cli auto --auto-port 9420` 常报 websocket 错误且 **9420 不会开**，后续 connect/launch 全失败。
-
 ```bash
-CLI="/Applications/wechatwebdevtools.app/Contents/MacOS/cli"   # 或 $WX_CLI_PATH
-PROJ="/path/to/source-miniprogram"
-
-# 1) 预热：打开源项目并等待加载
-"$CLI" open --project "$PROJ"
-sleep 10   # 大项目可延长
-
-# 2) 拉起自动化端口
-"$CLI" auto --auto-port 9420 --project "$PROJ"
-sleep 5
-nc -z 127.0.0.1 9420 && echo "9420 OPEN" || echo "9420 closed"   # 必须 OPEN 才继续
-
-# 3) connect 模式跑 probe（9420 已开时优先 connect，不要直接 launch）
-#    每次执行落盘 probe/<run-id>.json（runId 由脚本生成，见文件内字段）；
-#    多轮重试会产生多个 run 文件，勿覆盖、勿手写。
-node wxa-skills-generate/scripts/probe.mjs \
-  --project "$PROJ" \
-  --plan "$PROJ/.ai-mode-skills/probe/plan.json" \
-  --auto-port 9420 \
-  --mode connect \
-  --cli-path "$CLI"
+node scripts/probe.mjs --project <源项目> --plan <plan.json>
 ```
+
+脚本自动完成 `cli open` → `cli auto --auto-port 9420 --project` → 端口检查 → `probe --mode connect`，失败自动重试 3 轮。每次执行落盘 `probe/<run-id>.json`（runId 由脚本生成），多轮重试会积累多个 run 文件，勿覆盖、勿手写。
+
+> **`cli auto` 必须带 `--project <源项目>`**。只跑 `cli auto --auto-port 9420` 常报 websocket 错误且 9420 不会开。
+
+> 调试时手动分步执行（`probe.mjs --mode auto` 内部即此流程）：`cli open --project` → 等 10s → `cli auto --auto-port 9420 --project` → 等 5s → 确认 9420 OPEN → `probe.mjs --mode connect`。也可用 `probe.mjs --mode launch` 让 automator 自启动 IDE（不推荐，connect 更稳定）。
 
 **plan trigger 偏好**：优先 `tap`/`input`/`callMethod` 走真实 UI；进页 `onLoad`/`onShow` 自动发的留空 `trigger`。`evaluate` 里调 `getApp().request()` 在 automator 里常因 `getApp()` 未就绪报错——非 UI 直发优先 `kind:request`（`options` 为 `wx.request` 参数）。
-
-连接更稳的做法：probe 期间让开发者工具保持前台；加载慢的大项目 `cli open` 后多等几秒再 `cli auto`。
-
-> 🔴 **连接失败先多轮重试**：至少 3 轮、每轮都走「`cli open --project` → `cli auto --auto-port 9420 --project` → 确认 9420 OPEN → `probe --mode connect`」。仍失败再试 `cli quit` 后重开 IDE。连续 ≥3 轮都失败才标 UNVERIFIED 并回退静态。**单次失败即回退属违规。**
-
-`probe.mjs` 也可一行调用（**前提是已按上方顺序把 9420 拉起**）：
-
-```bash
-node wxa-skills-generate/scripts/probe.mjs \
-  --project /path/to/source-miniprogram \
-  --plan /path/to/source-miniprogram/.ai-mode-skills/probe/plan.json \
-  [--output /path/to/source-miniprogram/.ai-mode-skills/probe/<run-id>.json] \
-  [--auto-port 9420] \
-  [--mode connect] \
-  [--cli-path /path/to/cli]
-```
 
 > 省略 `--output` 时，脚本自动写入 `<project>/.ai-mode-skills/probe/<runId>.json`（`runId` 为 UTC 时间戳字符串，写在 JSON 根字段）。**禁止** agent 手写/覆盖 probe 目录下的 json 来伪造探测结果。
 
@@ -138,6 +105,15 @@ node wxa-skills-generate/scripts/probe.mjs \
       { "kind": "request", "options": { "url": "https://shop.example.com/api/stock/check", "method": "POST", "data": { "skuId": 1 } } },
       { "kind": "evaluate", "code": "getCurrentPages().pop().submit()" }
     ]
+  },
+  {
+    "api_name": "deleteAccount",
+    "target_page": "/pages/settings/index",
+    "matchUrlIncludes": "/api/account/delete",
+    "trigger": [],
+    "destructive": true,
+    "destructiveReason": "注销账号不可逆，probe 跳过不触发",
+    "confirmDestructive": false
   }
 ]
 ```
@@ -150,6 +126,9 @@ node wxa-skills-generate/scripts/probe.mjs \
 | `captureWaitMs` | 等待超时，默认 10000ms |
 | `trigger` | 触发操作（可为空数组=纯靠进页面自动发请求）：`tap` / `longpress` / `input` / `callMethod` / `wait` / **`request`**（`options` 为 wx.request 参数，非 UI 直发） / **`evaluate`**（`code` 为运行时函数体字符串） |
 | `preSteps` | 前置步骤（如登录），含 `target_page` / `trigger` / `waitMs` |
+| `destructive` | 可选，`true`=敏感接口（probe 跳过）/ `false`=模型判定非敏感（即使 api_name 命中关键词也放行）/ 缺省=脚本按 `api_name` 关键词初筛兜底 |
+| `destructiveReason` | 可选，`destructive: true` 时附一句话原因 |
+| `confirmDestructive` | 可选，`true`=用户明确要求 probe 该敏感接口（单独解锁，**严禁批量放行**） |
 
 ### result 关键字段
 
@@ -170,11 +149,9 @@ node wxa-skills-generate/scripts/probe.mjs \
 | 接口无响应 | 标记 `no_request` |
 | URL 不匹配 | 标记 `url_unmatched`，列出所有捕获的请求 |
 
-**自动化不可用时的降级**（`cli auto` 端口拉不起 / ws 连接被拒 / 协议验证失败）：
+**probe 失败处理（禁止自行回退静态）**（`cli auto` 端口拉不起 / ws 连接被拒 / 协议验证失败）：
 
-1. **≥3 轮重试**：每轮 `cli open --project <源项目>` → `cli auto --auto-port 9420 --project <源项目>` → 确认 9420 OPEN → `probe.mjs --mode connect`；仍失败再 `cli quit` 重开 IDE。单次失败即回退属违规。
-2. **连续 ≥3 轮失败后**：提醒用户"probe 未执行 → 接口响应结构未经真机验证"，`interface-spec` 保留 `response.pendingProbe:true`、`merged-result.json` 标 `verified:false`、`apis/<name>.js` 顶部写 `[ai-mode:UNVERIFIED]`。
-3. **禁止**伪造 probe run 文件、禁止把未验证当已验证交付。
+`probe.mjs --mode auto` 已自动重试 3 轮（每轮 `cli quit` → 重新 `cli open` + `cli auto` + `probe`）。仍失败 → **必须停下告知用户**"probe 未执行，接口响应结构未经真机验证，请协助排查：① 开发者工具是否已安装并登录 ② 设置→安全设置→服务端口是否开启 ③ 端口 9420 是否被占用"。**禁止模型自行决定回退静态**——必须等用户明确同意。用户同意回退后：`merged-result.json` 标 `verified:false`、`apis/<name>.js` 顶部写 `[ai-mode:UNVERIFIED]`。**禁止**伪造 probe run 文件、禁止把未验证当已验证交付。
 
 ---
 
@@ -215,6 +192,55 @@ jq '.results[] | select(.api_name=="<api>") | .response.data | walk(if type=="ar
 ```
 
 各 `interface-spec.<cap>.md` 的 `response` 初始为 `pendingProbe:true`；probe 成功后 agent 读对应 `probe/<run-id>.json` 回填真实响应、清除该标记，再与 auth-spec **合并写一份** `merged-result.json`（阶段 4 只读此文件，不直接读 probe run）。probe 全失败时用静态猜测写 `merged-result.json` 并标 `verified:false`。
+
+#### `merged-result.json` schema（v1）
+
+阶段 4 的**唯一输入**，必须符合以下结构（`check-artifacts.mjs --stage 3` 校验顶层 + 必填字段，`--stage 5` 校验 api_name 与 mcp.json 一致性）：
+
+```jsonc
+{
+  "mergedAt": "2026-07-22T12:00:00.000Z",  // 必填，ISO 时间戳
+  "project": "<源项目绝对路径>",              // 必填
+  "probeExecuted": true,                     // 必填，probe 是否实际执行过（非"计划过"）
+  "probeSkipReason": "<string>",             // probeExecuted=false 时必填，说明跳过原因
+  "apis": {                                  // 必填，对象（非数组），api_name 为 key
+    "<api_name>": {                          // key = 原子接口 name，须与 mcp.json apis[].name 一致
+      "title": "<接口中文名>",                // 必填
+      "source": "<file:line>",               // 必填，真实入口来源
+      "verified": true,                      // 必填，boolean，probe 是否成功回填真实响应
+      "verifiedNote": "<string>",            // verified=false 时必填，说明失败原因
+      "authRefs": ["auth-spec.md §2.3 ..."], // 必填，鉴权引用（可空数组）
+      "request": {                           // 必填，请求构造
+        "method": "GET|POST|...",
+        "urlTemplate": "<string>",
+        "headers": { "<name>": "<value or expression>" },
+        "queryParams": ["<param name>"],
+        "body": { "<field>": "<value or expression>" }
+      },
+      "inputSchema": { /* JSON Schema */ },  // 必填，阶段 4 设计 inputSchema 的依据
+      "response": {                          // 必填
+        "pendingProbe": false,               // 必填，boolean，是否仍待 probe
+        "fields": {                          // 必填，响应字段结构（字段名 → 类型描述）
+          "<field>": "<type description>"
+        },
+        "sampleSource": "probe:<run-id> | static-guess | static-source"  // 必填，字段来源
+      }
+    }
+  }
+}
+```
+
+**三种状态的字段取值**：
+
+| probe 状态 | probeExecuted | verified | response.pendingProbe | response.sampleSource |
+|-----------|---------------|----------|----------------------|----------------------|
+| probe 成功 | `true` | `true` | `false` | `probe:<run-id>` |
+| probe 失败（≥3轮） | `true` | `false` | `false` | `static-guess` |
+| probe 跳过（环境不可用） | `false` | `false` | `true` | `static-source` |
+
+> **api_name 一致性**：`apis` 的 key 必须与阶段 5 生成的 `mcp.json` 的 `apis[].name` 一致。`check-artifacts.mjs --stage 5` 会校验 mcp.json 的每个 `name` 都在 `merged-result.apis` 中。
+>
+> **禁止**：`apis` 用数组（旧结构 `{capabilities:[]}` 已废弃）；用中文名做 key（须用 `api_name` 英文标识）；`response` 写成 `outputStructure`（已统一为 `response.fields`）。
 
 ### 5.3 阶段 4 使用
 

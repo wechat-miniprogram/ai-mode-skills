@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {
   DEFAULT_CLI_PATH, DEFAULT_AUTO_PORT, DEFAULT_TIMEOUT_MS,
-  callAgentTool, normalizeCliResult, writeJson, parseArgs,
+  callAgentTool, normalizeCliResult, writeJson, parseArgs, isDestructiveApi,
 } from "./lib.mjs";
 
 const SPEC = {
@@ -13,6 +13,7 @@ const SPEC = {
   "cli-path": "string",
   skill: "string",
   timeout: "number",
+  "confirm-destructive": "boolean",
   help: "boolean",
 };
 
@@ -29,9 +30,11 @@ const USAGE = `用法: node execute.mjs --project <path> --name <api-name> [opti
   --cli-path <path>        CLI 可执行文件路径（默认 ${DEFAULT_CLI_PATH}）
   --skill <name|path>      skill 名称或路径（CLI 自动按 name 匹配，必要时显式指定）
   --timeout <ms>           请求超时（默认 ${DEFAULT_TIMEOUT_MS}，仅在非默认值时下发给 CLI）
+  --confirm-destructive    显式确认执行敏感接口，未带此参数时,敏感接口会被拒绝执行(退出码 3)。
 
 说明:
   toolCallId / sessionId / auto 相关票据全部由 CLI 内部自动处理，脚本不再暴露也不下发。
+  敏感接口(会产生不可逆副作用)默认拒绝执行,须由用户明确指定单个接口 + --confirm-destructive 才放行。判定来源: 优先读 cli-agent-run/destructive-manifest.json(V019 初筛+模型判断),manifest 中 destructive=true 拦截/false 放行/null 拦截(待判断);manifest 不存在时回退关键词。
 `;
 
 async function main() {
@@ -42,6 +45,19 @@ async function main() {
     console.error(USAGE);
     console.error("\n错误: --project 和 --name 必需。");
     process.exit(2);
+  }
+
+  // 会产生不可逆副作用的接口默认拒绝执行。
+  const verdict = isDestructiveApi({ project: opts.project, apiName: opts.name });
+  if (verdict.destructive) {
+    if (!opts["confirm-destructive"]) {
+      console.error(`\n🛑 拒绝执行敏感接口: ${opts.name}`);
+      console.error(`   原因: ${verdict.reason}(来源: ${verdict.source})`);
+      console.error(`   此接口会产生不可逆副作用。如确需执行,请由用户明确指定该接口并追加 --confirm-destructive。`);
+      console.error(`   全量自检/loop 排查绝不应执行此类接口。\n`);
+      process.exit(3);
+    }
+    console.error(`\n⚠️  已确认执行敏感接口: ${opts.name}(${verdict.reason})。继续...\n`);
   }
 
   let raw;

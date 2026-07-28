@@ -2,7 +2,7 @@ import { writeFile, mkdir, access, readFile, unlink } from "node:fs/promises";
 import { resolve, dirname, join, basename } from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as FS } from "node:fs";
+import { constants as FS, readdirSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const isWin = process.platform === "win32";
@@ -336,3 +336,112 @@ export function parseArgs(argv, spec, positional = []) {
   }
   return out;
 }
+
+// 会产生不可逆副作用/账号状态变更的接口关键词(用于粗筛候选,不直接拦截)
+export const DESTRUCTIVE_KEYWORDS = [
+  "logoff", "logout", "注销", "销户", "close",
+  "cancel", "delete", "删除", "remove", "移除", "移出", "取消", "清空", "clear",
+  "unbind", "解绑", "unsubscribe", "退订",
+  "dissolve", "解散", "kick", "踢出", "quit", "exit", "退出",
+];
+
+const _mcpIndexCache = new Map();
+function buildMcpIndex(project) {
+  const key = resolve(project);
+  if (_mcpIndexCache.has(key)) return _mcpIndexCache.get(key);
+  const index = new Map();
+  const skillsDir = join(key, "skills");
+  try {
+    if (existsSync(skillsDir)) {
+      for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const mcpPath = join(skillsDir, entry.name, "mcp.json");
+        if (!existsSync(mcpPath)) continue;
+        try {
+          const mcp = JSON.parse(readFileSync(mcpPath, "utf8"));
+          const apis = mcp.apis || mcp.tools || [];
+          for (const api of apis) {
+            if (api && api.name) index.set(api.name, api);
+          }
+        } catch { /* 单个 mcp.json 解析失败不影响整体 */ }
+      }
+    }
+  } catch { /* skills 目录读取失败 -> 空索引 */ }
+  _mcpIndexCache.set(key, index);
+  return index;
+}
+
+function matchKeyword(text) {
+  if (!text) return null;
+  const low = String(text).toLowerCase();
+  for (const kw of DESTRUCTIVE_KEYWORDS) {
+    if (low.includes(kw.toLowerCase())) return kw;
+  }
+  return null;
+}
+
+export function isDestructiveApi({ project, apiName } = {}) {
+  if (project && apiName) {
+    // 优先读 validate 阶段 V019 产的 destructive-manifest.json（模型已判断的清单）
+    try {
+      const manifestPath = join(resolve(project), "cli-agent-run", "destructive-manifest.json");
+      if (existsSync(manifestPath)) {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        const hit = (manifest.apis || []).find(a => a.apiName === apiName);
+        if (hit) {
+          if (hit.destructive === true) {
+            return { destructive: true, reason: hit.destructiveReason || `接口 ${hit.hitField} 命中敏感关键词 '${hit.hitKeyword}'（已判定真敏感）`, source: "manifest" };
+          }
+          if (hit.destructive === false) {
+            return { destructive: false, reason: hit.destructiveReason || "manifest 判定为误判", source: "manifest" };
+          }
+          return { destructive: true, reason: `接口 ${hit.hitField} 命中敏感关键词 '${hit.hitKeyword}'，manifest destructive=null 未判断`, source: "manifest-pending" };
+        }
+        return { destructive: false, reason: "", source: "manifest" };
+      }
+    } catch { /* manifest 读取失败，回退关键词 */ }
+    try {
+      const apiDef = buildMcpIndex(project).get(apiName);
+      if (apiDef) {
+        const nameHit = matchKeyword(apiDef.name);
+        const descHit = matchKeyword(apiDef.description);
+        const hit = nameHit || descHit;
+        if (hit) {
+          return { destructive: true, reason: `接口 ${nameHit ? "name" : "description"} 命中敏感关键词 '${hit}'（manifest 不存在，回退关键词）`, source: "keyword-fallback" };
+        }
+      }
+    } catch {}
+  }
+  return { destructive: false, reason: "", source: "none" };
+}
+
+export function screenDestructiveCandidates(project) {
+  const candidates = [];
+  const skillsDir = join(resolve(project), "skills");
+  try {
+    if (!existsSync(skillsDir)) return candidates;
+    for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const mcpPath = join(skillsDir, entry.name, "mcp.json");
+      if (!existsSync(mcpPath)) continue;
+      let mcp;
+      try { mcp = JSON.parse(readFileSync(mcpPath, "utf8")); } catch { continue; }
+      for (const api of (mcp.apis || mcp.tools || [])) {
+        if (!api || !api.name) continue;
+        const nameHit = matchKeyword(api.name);
+        const descHit = matchKeyword(api.description);
+        if (nameHit || descHit) {
+          candidates.push({
+            skill: entry.name,
+            apiName: api.name,
+            description: api.description || "",
+            hitKeyword: nameHit || descHit,
+            hitField: nameHit ? "name" : "description",
+          });
+        }
+      }
+    }
+  } catch { }
+  return candidates;
+}
+

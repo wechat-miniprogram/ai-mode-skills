@@ -246,13 +246,11 @@ skill.registerAPI('apiName2', apiName2)
           "{param}": { "type": "string", "description": "{参数含义}" }
         },
         "required": ["{param}"],
-        "additionalProperties": false
       },
       "outputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {},
-        "additionalProperties": false
       }
     }
   ]
@@ -310,17 +308,17 @@ async function queryDrugUsage({ name }) {
     structuredContent: drug,
     // 函数模式（延迟）：入参为对象，data.result = 模型修改后的完整 result
     handoff: ({ result }) => ({
-      query: { drugId: result.structuredContent.drugId },   // 对象：页面 query 键值对
+      query: `drugId=${result.structuredContent.drugId}`,   // string，页面 query 字符串，宜短
       payload: result.structuredContent,                    // 可选：接力页首屏加速
       card: { title: `${result.structuredContent.name} · 用法用量` },  // 可选：卡片展示信息
     }),
     // —— 或者无需模型筛选时，直接用对象（立即模式，链路更短、更快）：
-    // handoff: { query: { drugId: drug.drugId }, payload: drug, card: { title: `${drug.name} · 用法用量` } },
+    // handoff: { query: `drugId=${drug.drugId}`, payload: drug, card: { title: `${drug.name} · 用法用量` } },
   }
 }
 ```
 
-> 形态选择：无需模型改动 result → 用**对象**（立即模式，更快）；需要用模型修改后的 result 拼 query/payload → 用**函数**（延迟模式，入参 `{ result }`，`result` 为模型修改后的完整 result）。
+> 形态选择：无需模型改动 result → 用**对象**（立即模式，更快）；需要用模型修改后的 result 拼 query/payload → 用**函数**（延迟模式，入参 `{ result }`，`result` 为模型修改后的完整 result）。`handoff.query` 为 **string**（如 `'drugId=xxx'`、`'orderId=1&spec=large'`），原样注入 `onLoad(query)` 与 `wx.onAgentHandoff` 回调。
 
 **③ 主包 `app.js`**：`onLaunch` 内注册（须早于 handoff 触发的 `onBeforeAppRoute`）：
 
@@ -335,9 +333,9 @@ App({
 })
 ```
 
-> 回调参数：`pageId`（目标页实例 ID，用于按页投递 payload）/ `path`（平台实际打开的 path，不含 query）/ `query`（对象，页面 query 键值对，同 `handoff.query`）/ `payload?`。仅 handoff 场景触发，普通打开小程序不触发；`wx.offAgentHandoff()` 取消监听。
+> 回调参数：`pageId`（目标页实例 ID，用于按页投递 payload）/ `path`（平台实际打开的 path，不含 query）/ `query`（**string**，页面 query 字符串，同 `handoff.query`）/ `payload?`。仅 handoff 场景触发，普通打开小程序不触发；`wx.offAgentHandoff()` 取消监听。
 
-**④ 接力业务页**：`onLoad(query)` 消费——`query` 为对象（键值对），`payload` 有则先 `setData` 加速首屏：
+**④ 接力业务页**：`onLoad(query)` 消费——`query` 为 **string**（与 `handoff.query` 一致），按页面原有方式解析 query 字符串；`payload` 有则先 `setData` 加速首屏：
 
 ```js
 Page({
@@ -348,8 +346,8 @@ Page({
 
     if (handoff && handoff.payload) this.setData({ drug: handoff.payload })
 
-    const drugId = query.drugId
-    if (drugId) this.loadDrugDetail(drugId).then(drug => this.setData({ drug }))
+    const params = parseQuery(query) // 如 { drugId: 'xxx' }
+    if (params.drugId) this.loadDrugDetail(params.drugId).then(drug => this.setData({ drug }))
   },
 })
 ```

@@ -3,7 +3,7 @@ name: wxa-skills-generate
 description: 分析小程序项目源代码（含压缩/混淆），识别核心业务步骤，提取网络接口与 JSAPI 调用，生成符合 wx.modelContext 规范的技能分包（含原子接口 + 原子组件），并完成 app.json / project.config.json 配置集成。在以下场景触发：把小程序页面能力改造为小程序 AI 原子接口、生成 skills/ 分包代码、从源项目派生 MCP 工具、小程序 AI 的开发模式代码生成。仅负责静态生成，生成完成后必须交棒 wxa-skills-validate 做校验。
 metadata:
   author: Tencent
-  version: '0.2.1'
+  version: '0.2.2'
 ---
 
 # wxa-skill-generate
@@ -16,20 +16,24 @@ metadata:
   - 源码分析、原子接口设计、probe脚本获取真实响应、代码生成、`app.json` / `project.config.json` 集成
   - **生成过程内的自检**（必做）：产物存在性检查（`scripts/check-artifacts.mjs`）、字段忠实自检（§5.8）、`AUTH_MIGRATION.md §6` 鉴权自检、硬性约束 C 代码一致性自检
 - ❌ 本 skill 不做：
-  - **对生成产物的独立校验**：静态规则校验（V001~V018）、真机 execute 跑通、组件渲染核对——全部由 `wxa-skills-validate` 负责
+  - **对生成产物的独立校验**：静态规则校验（V001~V019）、真机 execute 跑通、组件渲染核对——全部由 `wxa-skills-validate` 负责
   - **生成过程内的自检 ≠ 对产物的校验**。前者是本 skill 的组成部分，后者是交棒目标。不要因"校验交给 validate"就跳过生成阶段的自检
 - 📦 交付：`skills/{skill-name}/`（含 `mcp.json`、`SKILL.md`、`index.js`、原子接口实现文件、工具模块；组件目录**仅在用户明确要求生成原子组件时**才有）+ 配置文件更新 + `.ai-mode-skills/` 源码忠实产物
 
 ## 依赖
 
 - **可读的源码目录**（仅给 appid / URL / 截图 → 触发阻断）
-- **开发者工具** probe 阶段需微信开发者工具 + `scripts/probe.mjs`（依赖的`miniprogram-automator` 装 skill 的 `scripts/`，禁止装源项目）。SOP 见 `references/RUNTIME_PROBE.md`（每个业务 api 默认全探，环境不可用才回退静态）。
+- **开发者工具** probe 阶段需微信开发者工具 + `scripts/probe.mjs`（依赖的`miniprogram-automator` 装 skill 的 `scripts/`，禁止装源项目）。SOP 见 `references/RUNTIME_PROBE.md`（每个业务 api 默认全探，**禁止自行跳过**——环境不可用时必须停下问用户，不得自行回退静态）。
 
 ## 术语约定
 
 - **原子接口**：对外暴露给小程序 AI 的可调用能力。约定路径 `skills/{skill}/apis/{name}.js`（validator 也兼容 `tools/services/` / `tools/`）
 - **原子组件**：用于渲染原子接口返回数据的 GUI 卡片。**默认不生成**——仅当用户明确要求生成原子组件时才产出；否则原子接口只返回文本 + 数据 + handoff（进接力页，见 D.6）。生成时**强约束路径** `skills/{skill}/components/{name}/`（与 `mcp.json._meta.ui.componentPath` 严格相等）
 - **压缩代码**：单行超 500 字符、变量名单字符的产物（含混淆）
+- **probe**：阶段名（本 skill 阶段 3.7）。用 **automator** 在**源项目**上触发请求、捕获真实响应，产物落盘 `.ai-mode-skills/probe/`。属于**生成阶段**
+- **automator**：工具名（`miniprogram-automator` npm 包）。probe 阶段用它连接开发者工具 WS 端口（9420）操控源项目抓真实请求响应。**仅在 generate 阶段 3.7 使用**
+- **execute**：阶段名（`wxa-skills-validate` 阶段 4）。用 **CLI agent tool** 在**已集成的 skills 分包**上真实调用原子接口跑通业务，产物落盘 `cli-agent-run/`。属于**校验阶段**
+- **CLI agent**：工具名（微信开发者工具 CLI 的 `agent` 子命令）。execute 阶段用它通过 agent 模式调用注册的原子接口。**仅在 validate 阶段 4 使用**
 
 ## 参考资料索引
 
@@ -183,11 +187,11 @@ metadata:
 2. **原子接口返回值**：顶层（与 `content` / `structuredContent` 同级）增加 `handoff`，**兼容两种形态**：
    - **对象（立即模式，更快）**：`handoff: { query, payload?, card? }`——模型无需筛选数据时直接返回对象，平台即时生成 handoff，链路更短、更快。
    - **函数（延迟模式）**：`handoff: ({ result }) => ({ query, payload?, card? })`——需要用**模型修改后的 result** 时返回函数，入参对象的 `result` 即模型修改后的完整 result。
-   字段：`query` 为**对象**（页面 query 键值对，如 `{ drugId }`）；`payload` 可选（接力页首屏加速数据）；`card` 可选（卡片展示信息，如 `{ title }`）。
+   字段：`query` 为 **string**（页面 query 字符串，如 `'drugId=xxx'`，原样注入 `onLoad(query)` 与 `wx.onAgentHandoff` 回调，宜短）；`payload` 可选（接力页首屏加速数据）；`card` 可选（卡片展示信息，如 `{ title }`）。
 3. **`app.js`**：`onLaunch` 内注册 `wx.onAgentHandoff(cb)`（须早于 handoff 触发的 `onBeforeAppRoute`），把 `{ path, query, payload }` 按 `pageId` 暂存。
-4. **接力业务页**：`onLoad(query)` 中 `query` 为对象（键值对，同 `handoff.query`）；若 `wx.onAgentHandoff` 投递了 `payload` 则先 `setData` 加速首屏。
+4. **接力业务页**：`onLoad(query)` 中 `query` 为 string（与 `handoff.query` 一致），按页面原有方式解析 query 字符串；若 `wx.onAgentHandoff` 投递了 `payload` 则先 `setData` 加速首屏。
 
-平台代做（无需自己实现路由）：按 `pagePath` 打开目标页 → 把 `handoff.query` 原样注入 `onLoad(query)` → 通过 `wx.onAgentHandoff` 回调投递 `path` / `query` / `payload`。
+平台代做（无需自己实现路由）：按 `pagePath` 打开目标页 → 把 `handoff.query`（string）原样注入 `onLoad(query)` 与 `wx.onAgentHandoff` 回调 → 通过 `wx.onAgentHandoff` 按 `pageId` 投递 `payload`。
 
 > **禁用**：`wx.openAgent` / `wx.navigateBackAgent` 当前基础库侧未打通，调用会失败——接力页内**不要**依赖"打开 Agent / 返回 Agent 对话"，后续流程由业务页自行完成。
 
@@ -429,6 +433,31 @@ metadata:
 2. 从用户视角识别功能点（每个功能 = 一个原子接口）
 3. 分析数据依赖（A 的返回值被 B 使用）
 
+**mcp.json 只注册用户直接使用的原子能力（硬约束）**：
+
+以下接口**不收集为原子能力**、不写 mcp.json、不生成 `apis/*.js`：
+
+1. **鉴权/登录类**：`wx.login` / `wx.checkSession` / `ensureLogin()` / token 刷新 / 获取 sessionId 等——这些是**基础设施**，由 `utils/` 内 `ensureLogin()` 等函数在每次接口调用前自动执行，不是用户直接使用的能力
+2. **系统级/生命周期接口**：app 初始化（`onLaunch` / `onShow`）、storage 初始化、配置获取、全局状态读取等——这些是框架/运行时行为，不是用户主动触发的业务功能
+3. **内部辅助接口**：被其他原子接口调用但不直接面向用户的 API（如"获取子列表"被"搜索"内部调用但用户不直接用）——只收集用户视角的功能入口
+4. **工具函数**：`utils/` 中的纯函数（格式化、计算、URL 拼接等）——这些是代码组织，不是独立能力
+5. **敏感接口**（不可逆副作用）：注销/删除/解绑等——见下方专门规则
+6. **管理端接口**：管理端操作（如"导出数据"、"管理成员"、"删除商品"、"发布公告"等）——这些是管理端操作，不是用户直接使用的能力
+
+**判定标准**：问自己"用户会对小程序 AI 说'帮我做 X'吗？"——会 → X 是原子能力；"系统自动做的"或"另一个接口内部调的" → 不是。
+
+**敏感接口默认不收集为原子能力（硬约束）**：
+
+会产生**不可逆副作用**的接口，**默认不收集为原子能力**、不写 mcp.json、不生成 `apis/*.js`。理由：这类接口风险高（误触发不可恢复）、低频、应由用户在原生页面主动操作，不适合 AI agent 自动调用。
+
+**判定原则**：
+- **不可逆的状态变更**：注销账号、删除数据、清空记录等执行后无法撤销的操作，解绑、退订、解散团队、踢出成员、退出等无法恢复的操作
+
+**关键词提示清单**（命中≠一定敏感，仍需结合语义判断；用于辅助筛选，非穷尽）：
+`log_off / 注销 / 销户 / cancel / delete / 删除 / remove / 移除 / unbind / 解绑 / dissolve / 解散 / kick / 踢出`
+
+**处理方式**：识别到敏感接口时，**跳过不选**，并在功能清单 JSON 里标注 `"skipped": "destructive"`（附原因）。这些功能由用户在小程序原生页面自己实现，不暴露给 AI agent。若用户**明确要求**把某个敏感接口做成原子能力，才收集，并在 `probe/plan.json` 对应 api 项标 `"destructive": true` + `"destructiveReason"`
+
 **产出物 JSON**（字段统一 camelCase）：
 
 ```json
@@ -497,15 +526,15 @@ metadata:
 
 🔴 **生成阶段必做、非 validate 阶段的功能**；跑**源项目**普通开发者工具即可（与agent无关）。完整 SOP 见 **`references/RUNTIME_PROBE.md`**。
 
-**注意，只有使用了 automator，捕获真实的请求响应，才能在生成的时候使用正确的数据结构，禁止猜测接口的返回字段。** 
+**注意，只有使用了 automator，捕获真实的请求响应，才能在生成的时候使用正确的数据结构，禁止猜测接口的返回字段。**
 
 要点：
 
-1. 选出的每个业务 `api_name` 各一条 plan 条目 → 批量 probe（每次执行落盘 `probe/<run-id>.json`，重试可多个）→ 读成功 run 回填 `interface-spec.response` → 合并写**一份** `merged-result.json`（阶段 4 只读此文件）
+1. 选出的每个业务 `api_name` 各一条 plan 条目 → 批量 probe（每次执行落盘 `probe/<run-id>.json`，重试可多个）→ 读成功 run 回填 `interface-spec.response` → 合并写**一份** `merged-result.json`（阶段 4 只读此文件，**schema 见 `RUNTIME_PROBE.md` §5.2，`check-artifacts.mjs --stage 3` 校验结构**）
 2. 大项目 plan 由 `SUBAGENT_PROTOCOL.md` §2.4 产出；小项目主 agent 从 interface-spec 写 plan
-3. 执行顺序：`cli open --project <源项目>` → `cli auto --auto-port 9420 --project <源项目>` → 确认 9420 OPEN → `probe.mjs --mode connect`（省略 `--output` 时自动用 runId 文件名）
-4. 连接失败：**≥3 轮重试**后才可标 `verified:false` / `[ai-mode:UNVERIFIED]` 并交棒声明；单次失败即回退属违规；**禁止手写 `probe/*.json` 伪造探测结果**
-5. `apis/<name>.js` 顶部须 `[ai-mode:static]` + 成功时 `[ai-mode:probe]` 注释溯源
+3. **一键执行**：`node scripts/probe.mjs --project <源项目> --plan <plan.json>`——默认 `--mode auto`，自动完成 cli open → cli auto → 端口检查 → connect，失败自动重试 3 轮（`--mode connect` 跳过 cli open/auto 需预先拉起；`--mode launch` 不推荐；详见 `RUNTIME_PROBE.md` §四）
+4. 连接失败：**≥3 轮重试**后仍失败 → **必须停下告知用户**"probe 未执行，接口响应结构未经真机验证，请协助排查环境"，等待用户协助或明确同意回退。**禁止模型自行决定回退静态**——必须实际执行 cli open / cli auto / probe 并由输出证明环境不可用；回退后所有接口标 `verified:false` / `[ai-mode:UNVERIFIED]`；**禁止手写 `probe/*.json` 伪造探测结果**
+5. `apis/<name>.js` 顶部须在成功时标注 `[ai-mode:probe]` 注释溯源，失败标注 `[ai-mode:static]`
 
 ---
 
@@ -525,6 +554,8 @@ metadata:
 **4.2 接口字段**：每条接口含 `name`（驼峰、全局唯一）/ `description`（含内部串联操作，帮助小程序 AI 决策）/ `inputSchema`（仅小程序 AI 需从用户获取的参数；无参用 `{"type":"object","properties":{}}`）/ `outputSchema`（对应 `structuredContent`）/ `_meta.ui.pagePath`（**按需**，接力页 path、不含 query；"执行完停下等用户确认"类接口需配，配合返回值 `handoff`，详见 D.6）/ `_meta.ui.componentPath`（**仅当用户明确要求生成原子组件时**才声明，格式 `components/xxx/index`；声明则组件目录必须 4 文件齐全）。
 
 > **多模态入参**：当接口需要用户上传图片（如 P 图、图像识别）时，对应 `inputSchema.properties.<field>` 加 `"format": "image"`，类型为 `string`（运行时填本地图片路径）。小程序 AI 输入框会据此识别为多模态字段、引导用户上传图片。
+
+> **敏感接口标记**：阶段 2 已规定敏感接口默认不收集为原子能力。若因用户明确要求或疏漏导致敏感接口进入阶段 4，**必须**在 `probe/plan.json` 对应 api 项写 `"destructive": true` 和 `"destructiveReason": "<一句话原因>"`（probe 据此跳过）。判定原则与关键词清单见阶段 2
 
 **4.3 进小程序方式（默认 handoff，不默认生成组件）**：默认**不生成原子组件**——需接续操作/查看详情的接口，配 `_meta.ui.pagePath` + 返回 `handoff`（见 D.6），用户点小程序卡片进接力页。**仅当用户明确要求生成原子组件（GUI 卡片）时**，才按返回值类型对照组件模板（详见 `references/COMPONENT_TEMPLATES.md`）：列表/卡片项 → 通用列表；详情/单对象 → 详情卡片；购物车/带数量总价 → 购物车；下单成功/支付结果/操作确认 → 状态结果。
 
@@ -626,7 +657,7 @@ wx.modelContext.getContext(this).sendFollowUpMessage({
 
 ### 5.8 字段忠实自检
 
-> 每写完一个 `apis/<name>.js`，就地拿它的 `structuredContent` 字段集与 `merged-result.json` 中该 api 的 **probe 真实响应字段集**比对，防止臆造字段。生成一个查一个，不要攒到收尾。如果没有probe产物，重新执行probe
+> 每写完一个 `apis/<name>.js`，就地拿它的 `structuredContent` 字段集与 `merged-result.json` 中该 api 的 `response.fields`（probe 真实响应字段集）比对，防止臆造字段。生成一个查一个，不要攒到收尾。如果没有probe产物，重新执行probe
 
 - 字段一致 → 通过，继续下一个
 - 缺少/多出字段 → 代码臆造或未忠实 probe，以 probe 为准修正 `structuredContent` 与 `mcp.json` `outputSchema`
@@ -670,5 +701,3 @@ wxa-skills-validate 会依次执行：静态校验 → cli agent tool execute �
 **项目校验必须用 subagent 隔离**：当本项目按 `SUBAGENT_PROTOCOL.md` 走 subagent 协议时，校验也**必须派 subagent 执行**（`SUBAGENT_PROTOCOL.md` §2.6），禁止在主 agent 上下文中直接运行 validate。
 
 **交棒步骤不可省略**。仅输出代码不算完成，必须在对话中显式提示用户切换到校验 skill。
-
-⚠️ 交棒时若有 `verified:false` / `[ai-mode:UNVERIFIED]` 接口，须逐条声明（见 `RUNTIME_PROBE.md`）。

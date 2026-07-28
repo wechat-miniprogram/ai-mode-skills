@@ -3,7 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConnection } from "node:net";
 import automator from "miniprogram-automator";
@@ -18,6 +18,37 @@ export const DEFAULT_CLI_PATH_MAC = "/Applications/wechatwebdevtools.app/Content
 export const DEFAULT_CLI_PATH_WIN = "C:/Program Files (x86)/Tencent/微信web开发者工具/cli.bat";
 
 const PROBE_COLLECTOR_PREFIX = "__ai_mode_probe_results__";
+
+const DESTRUCTIVE_KEYWORDS = [
+  "logoff", "logout", "注销", "销户", "close",
+  "cancel", "delete", "删除", "remove", "移除", "移出", "取消", "清空", "clear",
+  "unbind", "解绑", "unsubscribe", "退订",
+  "dissolve", "解散", "kick", "踢出", "quit", "exit", "退出",
+];
+
+function matchKeyword(text) {
+  if (!text) return null;
+  const low = String(text).toLowerCase();
+  for (const kw of DESTRUCTIVE_KEYWORDS) {
+    if (low.includes(kw.toLowerCase())) return kw;
+  }
+  return null;
+}
+
+/** 脚本初筛 + 模型判断：模型标记优先(destructive true/false)，未标记时按 api_name 关键词初筛兜底 */
+function isDestructiveApi({ planItem }) {
+  if (planItem?.destructive === true) {
+    return { destructive: true, reason: planItem.destructiveReason || "plan.json 标记为敏感接口" };
+  }
+  if (planItem?.destructive === false) {
+    return { destructive: false, reason: "" };
+  }
+  const hit = matchKeyword(planItem?.api_name);
+  if (hit) {
+    return { destructive: true, reason: `api_name 命中敏感关键词 '${hit}'（脚本初筛兜底）` };
+  }
+  return { destructive: false, reason: "" };
+}
 
 export function isPortInUse(port) {
   return new Promise((resolve) => {
@@ -288,6 +319,24 @@ export async function runProbePlan({
     console.log("[probe] 已就绪");
 
     for (const planItem of plan) {
+      const verdict = isDestructiveApi({ planItem });
+      if (verdict.destructive && planItem.confirmDestructive !== true) {
+        console.log(`[probe] 跳过敏感接口: ${planItem.api_name}(${verdict.reason})`);
+        results.push({
+          api_name: planItem.api_name,
+          target_page: planItem.target_page,
+          status: "skipped_destructive",
+          request: null,
+          response: null,
+          requests: null,
+          duration_ms: 0,
+          error: verdict.reason,
+        });
+        continue;
+      }
+      if (verdict.destructive) {
+        console.log(`[probe] ⚠️  plan 显式确认执行敏感接口: ${planItem.api_name}`);
+      }
       console.log(`[probe] 探测: ${planItem.api_name} → ${planItem.target_page}`);
       const probeResult = await probeOneApi({ miniProgram, planItem, interactionTimeoutMs });
       results.push(probeResult);
@@ -321,6 +370,9 @@ export async function runProbePlan({
 export function summarize(payload) {
   const total = payload.results.length;
   const okCount = payload.results.filter((result) => result.status === "ok").length;
-  const failures = payload.results.filter((result) => result.status !== "ok");
-  return { total, ok: okCount, failed: failures.length, failures };
+  const skipped = payload.results.filter((result) => result.status === "skipped_destructive");
+  const failures = payload.results.filter(
+    (result) => result.status !== "ok" && result.status !== "skipped_destructive",
+  );
+  return { total, ok: okCount, failed: failures.length, skippedDestructive: skipped.length, failures };
 }

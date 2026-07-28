@@ -3,7 +3,7 @@ name: wxa-skills-validate
 description: 校验和修复小程序 AI SKILLs 产物。在以下场景触发：对 skills/ 目录做静态校验、跑通原子接口、验证原子组件渲染、修复校验报错、输出交付文档。依托微信开发者工具进行真机验证。
 metadata:
   author: Tencent
-  version: '0.2.1'
+  version: '0.2.2'
 ---
 
 # wxa-skills-validate
@@ -41,16 +41,16 @@ metadata:
 | 文件 | 用途 | 加载时机 |
 |------|------|---------|
 | `references/CLI_AGENT_REFERENCE.md` | CLI `agent` 命令参考 | 步骤 4 执行前 |
-| `references/VALIDATE_RULES.md` | validate.mjs 内置的 V001~V018 规则详解 | 出现校验报错需定位 id 时 |
+| `references/VALIDATE_RULES.md` | validate.mjs 内置的 V001~V019 规则详解 | 出现校验报错需定位 id 时 |
 | `references/DELIVERY_TEMPLATE.md` | `DELIVERY.md` 交付模板 | 最终交付时 |
 
 ---
 
 ## 验收目标（不可降级）
 
-- `<project-path>` 下 `app.json` 发现的每个 skill 分包，其 `mcp.json` 声明的所有原子接口必须跑通 execute（`status === "ok"` 且 `invokeResult.isError !== true`）。
+- `<project-path>` 下 `app.json` 发现的每个 skill 分包，其 `mcp.json` 声明的所有原子接口必须跑通 execute（`status === "ok"` 且 `invokeResult.isError !== true`）。**例外：敏感接口不真实执行**——命中敏感关键词的接口由 V019 落盘 `cli-agent-run/destructive-manifest.json`，execute.mjs 读该 manifest 拦截（`--confirm-destructive` 放行）——只做静态校验，验收时视为「已跳过执行」而非未通过，需在报告标注 `skipped_destructive`。
 - 所有带 `_meta.ui.componentPath` 的原子接口，必须跑通 render 且通过 5 项核对（见 `references/CLI_AGENT_REFERENCE.md` 第 2.3 节）。
-- 单接口连续修复 5 轮仍不通过才允许挂起。不得跳过任何一项。
+- 单接口连续修复 3 轮仍不通过才允许挂起。不得跳过任何一项（敏感接口的执行跳过除外）。
 - 静态/编译通过 ≠ 验收通过：须真机 execute + render 5 项核对；execute 未跑成时不得判通过、不产出 `DELIVERY.md`（见「不可修复类」与「终止条件 4」）。
 
 ---
@@ -60,7 +60,7 @@ metadata:
 ```
 阶段 1 — 静态校验 + 编译校验
 - [ ] 运行 `node validate.mjs <project-path>`（单参数，脚本自动发现 skill 分包并决定是否跑 preview）
-- [ ] summary.errors === 0（含 V001~V018），否则按 T1~T9 分类修复后重跑
+- [ ] summary.errors === 0（含 V001~V019），否则按 T1~T9 分类修复后重跑
 - [ ] summary.buildStatus === "pass"（静态 0 error 时 preview 会自动运行；
       若为 "skipped" 说明静态未过，先按上一项修复）
 - [ ] 阅读 Build 行：若 stage=compile + FAIL，说明有语法/编译错误，必须修复
@@ -167,7 +167,8 @@ CLI 缺失不影响静态规则的输出，只会让 build 阶段被 skip。
 | **T-build 编译失败** | Build 行显示 FAIL 且 stage=compile | 项目集成 / `.js` / `.wxml` / `.wxss` | 先对照 wxa-skills-generate `SKILL.md` 阶段 6 "配置集成" 核对 `app.json` / `project.config.json`，集成无误后再按日志修源码 |
 | **T-skill-description** | `app.json` 的 `agent.skills[].description` 缺失或为空（V016） | `app.json` | 在该条目中补充非空的 `description` 字段 |
 | **T-handoff** | 接力页 `_meta.ui.pagePath` 格式错/页面不存在/带 query，或声明了 pagePath 却未返回 `handoff`（V017） | `mcp.json` + `apis/{name}.js` | pagePath 以 `/` 开头、不含 query、页面真实存在；返回值顶层补 `handoff: { query, payload? }`（详见 wxa-skills-generate `SKILL.md` D.6） |
-| **T-handoff-query** | `handoff.query` 的 key 与接力页 `onLoad` 参数名不匹配（V018） | `apis/{name}.js` | 读接力页 `<pagePath>.js` 的 `onLoad(param)` 确认其读取的 `param.xxx` 名称，将 `handoff.query` 的 key 改为页面实际读取的名称 |
+| **T-handoff-query** | `handoff.query` 的参数名与接力页 `onLoad` 读取的参数名不匹配（V018） | `apis/{name}.js` | 读接力页 `<pagePath>.js` 的 `onLoad(param)` 确认其读取的 `param.xxx` 名称，将 `handoff.query` 的参数名改为页面实际读取的名称 |
+| **T-destructive** | 接口命中敏感关键词，V019 待模型判断（V019，`destructive:null`） | `cli-agent-run/destructive-manifest.json` | 编辑 manifest 填 `destructive=true`+`destructiveReason`（真敏感）或 `false`+`destructiveReason`（误判如只读查询） |
 | **T9 能力无法实现** | 所有候选都违反硬约束 | — | ⛔ 终止，告知用户 |
 
 V001~V018 规则详情见 `references/VALIDATE_RULES.md`。
@@ -211,17 +212,20 @@ V001~V018 规则详情见 `references/VALIDATE_RULES.md`。
 
 读取 `<project-path>` 下 `app.json` 发现的每个 skill 分包的 `mcp.json`（`validate-report.json` 中的 `skillDirs` 字段给出了具体分包路径）：
 
-1. 汇总 `apis[]` 的 `name` / `description` / `inputSchema` / `outputSchema` / `_meta.ui.componentPath`。
-2. **按入参依赖排序**（拓扑序）：
+1. **敏感接口初筛+模型判断（V019，execute 前必做）**：阶段 1 静态校验的 V019 脚本初筛所有 mcp.json，把 name/description 命中敏感关键词的接口写入 `cli-agent-run/destructive-manifest.json`（`destructive:null` 待判断），报 error 阻断 build。模型逐个判断后编辑 manifest 填 `destructive:true`（真敏感，execute 跳过）或 `false`（误判，execute 放行）+ `destructiveReason`，重跑 validate 至 V019 pass。execute.mjs 读 manifest：`true` 拦截 / `false` 放行 / `null` 拦截（待判断）/ 不在 manifest 放行。生成侧阶段 2 已规定敏感接口默认不收集；V019 是兜底，catch 漏网的敏感接口名。
+2. 汇总 `apis[]` 的 `name` / `description` / `inputSchema` / `outputSchema` / `_meta.ui.componentPath`。
+3. **按入参依赖排序**（拓扑序）：
    - 无参接口（`inputSchema.properties` 为空或无 `required`）→ **最先执行**
    - 有参接口 → 排在其参数来源接口之后
    - `description` 或 `inputSchema` 含 "需要先调用 X" 类表述时，将 X 前置
-3. 维护"已知数据池"：每个接口成功后把 `structuredContent` 存入池中，供下游参数引用。
-4. **有参接口的参数填充优先级**：先查已知数据池（上游接口 `structuredContent` 的同义字段），池中没有才考虑用户指定或默认值——**禁止在有数据池可用时直接用默认值测试有参接口**。
+4. 维护"已知数据池"：每个接口成功后把 `structuredContent` 存入池中，供下游参数引用。
+5. **有参接口的参数填充优先级**：先查已知数据池（上游接口 `structuredContent` 的同义字段），池中没有才考虑用户指定或默认值——**禁止在有数据池可用时直接用默认值测试有参接口**。
 
 ---
 
 ## 阶段 4 — execute 与 render
+
+> **术语澄清**：execute 是**校验阶段名**（本阶段），用 **CLI agent tool** 调用 skills 分包的注册接口；**不要与 probe 混淆**——probe 是 generate 阶段 3.7 用 **automator** 在源项目上抓请求响应。两者工具不同（CLI agent vs automator）、对象不同（skills 分包 vs 源项目）、阶段不同（校验 vs 生成）。
 
 `execute` 和 `render` 是**两个独立可重入**的命令：
 
@@ -238,6 +242,7 @@ V001~V018 规则详情见 `references/VALIDATE_RULES.md`。
 
 **硬约束**（仅保留真正必要的）：
 
+- **敏感接口默认不执行**——会产生不可逆副作用的接口**默认拒绝执行**。判定来源：优先读 `cli-agent-run/destructive-manifest.json`（V019 初筛+模型判断），`destructive=true` 拦截 / `false` 放行 / `null` 拦截（待判断，安全第一）/ 接口不在 manifest 放行；manifest 不存在时回退关键词判定。`execute.mjs` 未带 `--confirm-destructive` 时对判定的敏感接口直接拒绝（退出码 3、不落盘）。全量 execute / loop 排查中**必须跳过**这些接口（只做阶段 1 静态校验），报告标 `skipped_destructive`。**严禁**批量放行。仅当用户明确要求执行某个具体敏感接口时，才带 `--confirm-destructive` 单独执行，且执行前应向用户说明后果。
 - **执行顺序：先无参后有参**——无参接口先批量 execute 成功，其 `structuredContent` 入数据池后，有参接口再从池中取参数值 execute。禁止在有数据池可用时直接用默认值测试有参接口
 - 按 `apis[]` 顺序依赖关系准备好入参（下游接口的 args 若依赖上游 `structuredContent`，仍需先 execute 上游）
 - 每个带 `componentPath` 的接口最终都要 render 通过；完整通过的判据仍然是"execute 成功 + render 5 项核对通过"
