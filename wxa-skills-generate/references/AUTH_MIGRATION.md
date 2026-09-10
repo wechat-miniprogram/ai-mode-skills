@@ -1,6 +1,6 @@
 # AUTH_MIGRATION — 鉴权与登录迁移
 
-鉴权 / 登录 / 通用参数 / 签名 / `request.js` 复刻的唯一规则源。本文件同时定义 **auth-spec 事实层**——鉴权 subagent 的产出契约（阶段 1.2）。大项目读源码分工见 `SUBAGENT_PROTOCOL.md`。
+鉴权 / 登录 / 通用参数 / 签名 / `request.js` 复刻的唯一规则源。本文件同时定义 **`analysis-auth.md`（阶段 1.2 产物）两节——鉴权事实节与逐字代码片段节——的填写指引**。
 
 ## 核心原则：事实结构化、代码逐字拷贝
 
@@ -8,7 +8,7 @@
 
 | 类型 | 例子 | 载体 |
 |------|------|------|
-| **离散事实** | 登录 URL、请求/响应字段名、响应取值路径层级、host 映射、哪个 header 何时生效 | **结构化**（§2 的表格 / auth-spec）|
+| **离散事实** | 登录 URL、请求/响应字段名、响应取值路径层级、host 映射、哪个 header 何时生效 | **结构化**（§2 的表格 / analysis-auth.md 鉴权事实节）|
 | **代码/算法** | 签名函数、哈希/加密依赖模块、请求封装闭包、设备指纹模块 | **verbatim 原样拷贝**（§3 snippets / 整模块拷）|
 
 > ❌ **禁止把签名/算法写成"步骤数组"再还原**。算法只记"用哪个模块、输入是什么、输出哪几个字段名"，函数体整段拷贝。
@@ -26,9 +26,9 @@
 
 ---
 
-## 2. auth-spec 事实层（阶段 1.2 产出，结构化）
+## 2. 鉴权事实节填写指引（analysis-auth.md 第一节，结构化）
 
-鉴权 subagent 读完源码后，把下列**事实**填成结构化产物 `<源项目>/.ai-mode-skills/auth-spec.md`（表格即可，不必 JSON）。每条事实必须带 `来源 = 文件:行号`。不论链式 builder / 框架封装 / 裸 `wx.request`，都归约到下面这些维度。
+读源码后，把下列**事实**填成 `<源项目>/.ai-mode-skills/analysis-auth.md` 第一节（表格即可，不必 JSON）。每条事实必须带 `来源 = 文件:行号`。不论链式 builder / 框架封装 / 裸 `wx.request`，都归约到下面这些维度。
 
 ### 2.1 元信息
 
@@ -42,7 +42,7 @@
 | id | 完整 base（含路径）| 来源 |
 |----|----|----|
 | `<hostId>` | `https://...` | `<文件>:<行号>` |
-| `_inline` | （整 URL 在调用处硬写，interface-spec 直接记完整 url）| |
+| `_inline` | （整 URL 在调用处硬写，analysis-apis.md 直接记完整 url）| |
 
 附 **host 解析规则**：从源码归纳「相对 url 如何拼成绝对 url」+ 来源行号。规则写**行为描述**，不要硬编码某一项目的 host 名或改写公式。
 
@@ -99,7 +99,7 @@
 | `<signId>` | global \| per-interface | `<触发条件或调用点>` | `<密钥来源>` | `<字段名>`(header/query/body) | `<模块路径>` | snippets#`<anchor>` | `<文件>:<行号>` |
 
 - **算法本体不写在这里**——只记输入、输出字段名、依赖模块、原文片段指针。函数体进 §3 verbatim。
-- `scope=per-interface`：签名盐值（salt）/输入逐接口不同时，interface-spec 用 `kind:computed` 引用本方案 + 给本接口的具体 salt 表达式。
+- `scope=per-interface`：签名盐值（salt）/输入逐接口不同时，analysis-apis.md 用 `kind:computed` 引用本方案 + 给本接口的具体 salt 表达式。
 - 无签名 = 空表。
 
 ### 2.7 运行时动态值（每个都要有 `ensureXxx()` 复刻取值）
@@ -137,25 +137,25 @@
 | `computed` | 模块函数计算（如签名函数） | 函数体从 §3 verbatim 拷贝，不重写成"步骤" |
 | `appGlobal` | `getApp().globalData.xxx` | 分包内自建模块级变量（禁止 `getApp()`） |
 | `storage` | `wx.getStorageSync` | 分包 `ensureStorageInit()` 自建 |
-| `dynamic` | JSAPI / 登录态（如定位坐标、token） | **必须生成 `ensure<Name>()` 函数**，实调取真值并 `await`（§4 铁律） |
+| `dynamic` | JSAPI / 登录态（如定位坐标、token） | **必须生成 `ensure<Name>()` 函数**，实调取真值并 `await`（§4 要点） |
 | `userInput` | 用户输入 | 从 `inputSchema` 传入 |
 | `upstreamRequest` | 上游接口下发的 token/seed | 上游接口 `structuredContent` 传下来，在 `inputSchema` 声明 |
 
 ---
 
-## 3. verbatim 代码片段（`auth-spec.snippets.txt`，原样拷贝）
+## 3. 逐字代码片段节（analysis-auth.md 第二节，原样拷贝）
 
-凡 §2 表格里 `原文片段` / `依赖模块` 指向的代码，**原文照搬**到此文件（压缩代码也照抄，不格式化成"步骤"），代码生成时直接保留/内联，不重写：
+凡 §2 表格里 `原文片段` / `依赖模块` 指向的代码，**原文照搬**到 analysis-auth.md 第二节（压缩代码也照抄，不格式化成"步骤"），代码生成时直接保留/内联，不重写：
 
 - 签名/反爬函数本体
 - 表格中列出的依赖模块（**整文件**）
 - 请求封装闭包里通用参数注入的那一段（若 `hasCentralWrapper=true`）
 
-每段标 `#anchor` + 来源 `文件:行号`，供 §2 引用、供核对器回比。
+每段标 `#anchor` + 来源 `文件:行号`，供 §2 引用。
 
 ---
 
-## 4. JSAPI 动态值获取铁律（逐字复刻主包链路，不得简化）
+## 4. JSAPI 动态值获取要点（逐字复刻主包链路，不得简化）
 
 1. `ensureXxx()` 调用对应 JSAPI 取真值。`inputSchema` 中标可选 = 用户可不传，**不等于代码内部可跳过该 JSAPI**。
 2. 复刻主包取值顺序：① 先读同 key 缓存占位 → ② 实时调同一 JSAPI 刷新 → ③ 失败/缺省分支回退到主包真实使用的值。正常路径与失败分支**二者缺一不可**。
@@ -179,11 +179,11 @@
 
 ## 6. 自检（生成前逐条过）
 
-- [ ] 登录换取接口的 URL / host / 请求字段名 / method / 响应取值路径与 auth-spec、源码一致（重点核对：登录 code 类字段别名、响应嵌套层级、请求/响应字段不同名）
+- [ ] 登录换取接口的 URL / host / 请求字段名 / method / 响应取值路径与 analysis-auth.md、源码一致（重点核对：登录 code 类字段别名、响应嵌套层级、请求/响应字段不同名）
 - [ ] §2.3 每个通用参数都在 `request.js` 里按 channel（header/query/body）逐条出现，字段名与源码一致
 - [ ] 签名字段名与源码一致、依赖模块**整文件拷贝**、函数体取自 §3 verbatim 而非重写
 - [ ] 响应拆包（successPath/dataPath）与鉴权错误处理已复刻；**鉴权失败如实返回错误，不得归一化成"空结果/0 条"掩盖**
-- [ ] auth-spec 标为需登录态的每个 `apis/*.js`，入口都 `await ensureLogin()` 且跑完了 §2.5 整条多级链路（无半程、无外部注入占位）
+- [ ] analysis-auth.md 标为需登录态的每个 `apis/*.js`，入口都 `await ensureLogin()` 且跑完了 §2.5 整条多级链路（无半程、无外部注入占位）
 - [ ] 模块级鉴权变量无空串未初始化；引用经 getter（取值函数），不解构未导出字段
 - [ ] JSAPI 动态值实调取真值并 `await`，无假默认值，失败回退值照抄主包
 - [ ] `hasCentralWrapper=false` 时，已把手抄的通用参数收敛进生成侧 `request.js` 统一入口

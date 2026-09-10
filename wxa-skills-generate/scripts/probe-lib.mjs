@@ -88,11 +88,15 @@ export function parseArgs(argv) {
 
 async function injectRequestCapture(miniProgram, collectorKey) {
   await miniProgram.evaluate((key) => {
+    // 若已被前一轮覆写，先还原原始 wx.request，避免多层嵌套包装
+    if (wx.request && wx.request.__isProbeWrapper && wx.request.__original) {
+      try { Object.defineProperty(wx, "request", { configurable: true, writable: true, value: wx.request.__original }); } catch (e) { wx.request = wx.request.__original; }
+    }
     var global = window;
     global[key] = [];
     var originalRequest = wx.request;
 
-    wx.request = function (options) {
+    var wrapper = function (options) {
       // 记录请求信息（仅用于观察，不影响真实请求参数）
       var requestInfo = {
         url: options.url,
@@ -122,7 +126,31 @@ async function injectRequestCapture(miniProgram, collectorKey) {
       };
       return originalRequest(options);
     };
+    wrapper.__isProbeWrapper = true;
+    wrapper.__original = originalRequest;
+    try {
+      Object.defineProperty(wx, "request", {
+        configurable: true,
+        writable: true,
+        value: wrapper,
+      });
+      if (wx.request !== wrapper) wx.request = wrapper;
+    } catch (e) {
+      wx.request = wrapper;
+    }
   }, collectorKey);
+}
+
+async function restoreRequestCapture(miniProgram) {
+  await miniProgram.evaluate(() => {
+    if (wx.request && wx.request.__isProbeWrapper && wx.request.__original) {
+      var orig = wx.request.__original;
+      try {
+        Object.defineProperty(wx, "request", { configurable: true, writable: true, value: orig });
+        if (wx.request !== orig) wx.request = orig;
+      } catch (e) { wx.request = orig; }
+    }
+  });
 }
 
 async function readCapturedRequests(miniProgram, collectorKey) {
@@ -167,8 +195,19 @@ async function executeStep(miniProgram, page, step) {
 }
 
 async function navigateToPage(miniProgram, pagePath) {
-  try { return await miniProgram.reLaunch(pagePath); }
-  catch { return await miniProgram.navigateTo(pagePath); }
+  try {
+    return await miniProgram.reLaunch(pagePath);
+  } catch (e1) {
+    try {
+      return await miniProgram.switchTab(pagePath);
+    } catch (e2) {
+      try {
+        return await miniProgram.navigateTo(pagePath);
+      } catch (e3) {
+        throw new Error(`导航失败 reLaunch→switchTab→navigateTo 均失败: ${e3.message || e3}`);
+      }
+    }
+  }
 }
 
 async function probeOneApi({ miniProgram, planItem, interactionTimeoutMs }) {
@@ -191,9 +230,15 @@ async function probeOneApi({ miniProgram, planItem, interactionTimeoutMs }) {
     // 执行前置步骤（如登录）
     if (planItem.preSteps?.length) {
       console.log(`[probe] ${planItem.api_name}: ${planItem.preSteps.length} 个前置步骤`);
-      const preStepPage = await navigateToPage(miniProgram, planItem.preSteps[0].target_page || planItem.target_page);
-      await delay(1000);
+      let preStepPage = null;
       for (const preStep of planItem.preSteps) {
+        if (preStep.target_page) {
+          preStepPage = await navigateToPage(miniProgram, preStep.target_page);
+          await delay(1000);
+        } else if (!preStepPage) {
+          preStepPage = await navigateToPage(miniProgram, planItem.target_page);
+          await delay(1000);
+        }
         if (preStep.trigger) {
           for (const triggerStep of preStep.trigger) {
             await executeStep(miniProgram, preStepPage, triggerStep);
@@ -343,6 +388,10 @@ export async function runProbePlan({
       console.log(`[probe]   ${probeResult.status}${probeResult.error ? ` (${probeResult.error})` : ""}`);
     }
   } finally {
+    // 还原原始 wx.request，移除探针包装（connect 模式下尤为重要）
+    if (miniProgram) {
+      try { await restoreRequestCapture(miniProgram); } catch {}
+    }
     if (miniProgram && effectiveMode !== "connect") {
       try { await miniProgram.close(); } catch {}
     }

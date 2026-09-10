@@ -3,7 +3,7 @@ name: wxa-skills-generate
 description: 分析小程序项目源代码（含压缩/混淆），识别核心业务步骤，提取网络接口与 JSAPI 调用，生成符合 wx.modelContext 规范的技能分包（含原子接口 + 原子组件），并完成 app.json / project.config.json 配置集成。在以下场景触发：把小程序页面能力改造为小程序 AI 原子接口、生成 skills/ 分包代码、从源项目派生 MCP 工具、小程序 AI 的开发模式代码生成。仅负责静态生成，生成完成后必须交棒 wxa-skills-validate 做校验。
 metadata:
   author: Tencent
-  version: '0.2.2'
+  version: '0.3.0'
 ---
 
 # wxa-skill-generate
@@ -12,28 +12,33 @@ metadata:
 
 ## 职责边界
 
-- ✅ 本 skill 做：
-  - 源码分析、原子接口设计、probe脚本获取真实响应、代码生成、`app.json` / `project.config.json` 集成
-  - **生成过程内的自检**（必做）：产物存在性检查（`scripts/check-artifacts.mjs`）、字段忠实自检（§5.8）、`AUTH_MIGRATION.md §6` 鉴权自检、硬性约束 C 代码一致性自检
-- ❌ 本 skill 不做：
-  - **对生成产物的独立校验**：静态规则校验（V001~V019）、真机 execute 跑通、组件渲染核对——全部由 `wxa-skills-validate` 负责
-  - **生成过程内的自检 ≠ 对产物的校验**。前者是本 skill 的组成部分，后者是交棒目标。不要因"校验交给 validate"就跳过生成阶段的自检
-- 📦 交付：`skills/{skill-name}/`（含 `mcp.json`、`SKILL.md`、`index.js`、原子接口实现文件、工具模块；组件目录**仅在用户明确要求生成原子组件时**才有）+ 配置文件更新 + `.ai-mode-skills/` 源码忠实产物
+- ✅ 本 skill 做：源码分析、原子接口设计、按需使用 automator 获取真实响应、代码生成、`app.json` / `project.config.json` 集成
+  - 生成过程内的自检：字段来源自检（§5.8）、`AUTH_MIGRATION.md §6` 鉴权自检、硬性约束 C 代码一致性自检
+- ❌ 本 skill 不做：对生成产物的独立校验（静态规则校验 V001~V021、真机 execute 跑通、组件渲染核对）——全部由 `wxa-skills-validate` 负责。生成阶段的自检是本 skill 的组成部分，不因"校验交给 validate"而跳过
+- 📦 交付：`skills/{skill-name}/`（含 `mcp.json`、`SKILL.md`、`index.js`、原子接口实现文件、工具模块；组件目录仅生成组件时才有，见 D.3）+ 配置文件更新 + `.ai-mode-skills/` 分析产物两份
+
+## 分析产物（`<源项目>/.ai-mode-skills/`）
+
+分析结果落盘两份，按读取频率拆分，避免单文件全量读入：
+
+| 文件 | 产出时机 | 内容 | 用法 |
+|------|---------|------|------|
+| `analysis-auth.md` | 阶段 1.2 | 鉴权事实 + 逐字代码片段 | 写一次、读多次；阶段 3 / 5.6 引用 |
+| `analysis-apis.md` | 阶段 3 | 逐接口规格 + probe 结果摘要 | 逐接口追加；阶段 4 / 5 引用 |
+
+`probe/plan.json`（probe.mjs 的输入）与 `probe/<run-id>.json`（脚本写盘）由subagent脚本管理，不属于分析产物。
 
 ## 依赖
 
 - **可读的源码目录**（仅给 appid / URL / 截图 → 触发阻断）
-- **开发者工具** probe 阶段需微信开发者工具 + `scripts/probe.mjs`（依赖的`miniprogram-automator` 装 skill 的 `scripts/`，禁止装源项目）。SOP 见 `references/RUNTIME_PROBE.md`（每个业务 api 默认全探，**禁止自行跳过**——环境不可用时必须停下问用户，不得自行回退静态）。
+- **开发者工具**：微信开发者工具 + `scripts/probe.mjs`（`miniprogram-automator` 装 skill 的 `scripts/`，不装源项目）。只在阶段 3.7 的两种触发条件命中时才用，见 3.7 与 `references/RUNTIME_PROBE.md`
 
 ## 术语约定
 
 - **原子接口**：对外暴露给小程序 AI 的可调用能力。约定路径 `skills/{skill}/apis/{name}.js`（validator 也兼容 `tools/services/` / `tools/`）
-- **原子组件**：用于渲染原子接口返回数据的 GUI 卡片。**默认不生成**——仅当用户明确要求生成原子组件时才产出；否则原子接口只返回文本 + 数据 + handoff（进接力页，见 D.6）。生成时**强约束路径** `skills/{skill}/components/{name}/`（与 `mcp.json._meta.ui.componentPath` 严格相等）
+- **原子组件**：用于渲染原子接口返回数据的 GUI 卡片（是否生成、`componentPath` 规则见 D.3）。
 - **压缩代码**：单行超 500 字符、变量名单字符的产物（含混淆）
-- **probe**：阶段名（本 skill 阶段 3.7）。用 **automator** 在**源项目**上触发请求、捕获真实响应，产物落盘 `.ai-mode-skills/probe/`。属于**生成阶段**
-- **automator**：工具名（`miniprogram-automator` npm 包）。probe 阶段用它连接开发者工具 WS 端口（9420）操控源项目抓真实请求响应。**仅在 generate 阶段 3.7 使用**
-- **execute**：阶段名（`wxa-skills-validate` 阶段 4）。用 **CLI agent tool** 在**已集成的 skills 分包**上真实调用原子接口跑通业务，产物落盘 `cli-agent-run/`。属于**校验阶段**
-- **CLI agent**：工具名（微信开发者工具 CLI 的 `agent` 子命令）。execute 阶段用它通过 agent 模式调用注册的原子接口。**仅在 validate 阶段 4 使用**
+- **probe**：本 skill 阶段 3.7 的运行时探测。用 automator（`miniprogram-automator` npm 包）连接开发者工具 WS 端口（9420），在**源项目**上触发请求、捕获真实响应，产物落盘 `.ai-mode-skills/probe/`。
 
 ## 参考资料索引
 
@@ -42,14 +47,14 @@ metadata:
 | `references/ANALYSIS_PATTERNS.md` | 业务流程识别、接口/JSAPI 搜索模式 | 阶段 2 / 3 扫描源码时 | 用户已明确全部能力且无需再扫页面结构时 |
 | `references/JSAPI_WHITELIST.md` | wx API 白名单完整清单（接口侧 / 组件侧 / 不可迁移）；D 节只列高频项 | 阶段 1 / 3 / 5（D 节未覆盖目标 API 时必查） | 无（建议每次对照，不要凭印象） |
 | `references/CODE_TEMPLATES.md` | 代码与配置模板（`index.js` / utils / apis / `mcp.json` / skill `SKILL.md` / `app.json`） | 阶段 5 / 6 | 纯改已有单行逻辑、不涉及模板结构时 |
-| `references/COMPONENT_TEMPLATES.md` | 原子组件模板 | 阶段 5（**仅用户要求生成组件时**） | 用户未要求生成原子组件（默认） |
+| `references/COMPONENT_TEMPLATES.md` | 原子组件模板 | 阶段 5（生成组件时） | 不生成组件（默认，见 D.3） |
 | `references/ATOMIC_COMPONENT_DESIGN.md` | 组件设计规范（尺寸 / 主题 / 边距 / 字体 / 布局） | 同上（强制前置，优先级最高） | 同上 |
 | `references/ATOMIC_COMPONENT_CSS.md` | 组件 WXSS 实现规范 | 同上（写样式时） | 同上 |
 | `references/STYLE_MIGRATION.md` | 源样式提取 + 字段映射工作流 | 同上（写 WXML/WXSS 前强制前置） | 同上 |
 | `references/HALF_SCREEN.md` | 半屏页 API 与禁用清单 | 按需（源业务确有详情/补充信息语义） | 默认不生成半屏时 |
-| `references/RUNTIME_PROBE.md` | probe SOP、plan/result 格式、失败兜底、合并规则；每个业务 api 默认全探 | 阶段 3.7 | 无（有业务 api 即要探；环境不可用走文档兜底路径） |
-| `references/AUTH_MIGRATION.md` | auth-spec 契约、鉴权复刻、ensureXxx、§6 自检 | 阶段 1.2 / 3（interface-spec `authRefs`）/ 5.6 | 无（「无登录」≠「无鉴权」，通用 header/query 仍要读） |
-| `references/SUBAGENT_PROTOCOL.md` | 大项目 subagent 分工、源码忠实铁律（interface-spec / plan）、回传纪律、校验 subagent 隔离 | 大项目：阶段 1（能力索引）/ 1.2（鉴权 subagent）/ 3（§2.3–§2.4）/ 收尾校验（§2.6） | 小项目（页面 ≤~30 且无多分包） |
+| `references/RUNTIME_PROBE.md` | probe 触发场景、plan/result 格式、执行命令 | 阶段 3.7 命中触发条件时 | 分析源码之后决定不跑 probe 时 |
+| `references/AUTH_MIGRATION.md` | analysis-auth.md 填写指引、鉴权复刻、ensureXxx、§6 自检 | 阶段 1.2 / 3（鉴权引用）/ 5.6 | 无（「无登录」≠「无鉴权」，通用 header/query 仍要读） |
+| `references/SUBAGENT_PROTOCOL.md` | 大项目 subagent 派发协议（能力索引 → ①鉴权 ②api ③probe；读取预算与回传纪律） | 阶段 1 判定为大项目时 | 小项目（页面 ≤ ~30 且无多分包）直读时 |
 
 ---
 
@@ -78,7 +83,7 @@ metadata:
 | 未提供可读的源码目录（只给 appid / URL / 截图） | 阶段 1 前 | "请提供小程序完整源码目录，当前无法基于非源码资产生成" |
 | 所有候选实现都依赖非白名单 JSAPI 且无替代方案 | 阶段 3 | "该能力依赖非白名单 JSAPI（如 `<api>`），无法自动生成" |
 | `app.json` 缺 `"lazyCodeLoading": "requiredComponents"` 配置 | 阶段 1 | "项目 `app.json` 顶层缺少 `\"lazyCodeLoading\": \"requiredComponents\"`，否则独立分包内的原子接口被小程序 AI 路由调用时无法正确加载执行。请在 `app.json` 顶层添加该字段后重新触发生成" |
-| 静态分析 + probe 均无法获取真实响应结构 | 阶段 3 | "接口 `<api>` 无法通过静态分析或运行时探测获取真实接口信息，无法生成" |
+| 响应结构无法从源码消费点确定，且 probe 不可用 | 阶段 3 | "接口 `<api>` 的响应结构无法静态确定且运行时探测不可用，请协助提供接口文档或排查 probe 环境" |
 
 ### C. 代码一致性（不增不减 + 封装层强制复用）
 
@@ -96,9 +101,8 @@ metadata:
 - 「优化」、「修正」、「补全」参考源码中看起来不完整的逻辑
 - 任何形式的「我觉得这里应该加上...」
 
-如果参考源码本身没有处理某种情况，输出也不应该处理。如果参考源码某处看起来像是 bug 或缺失，原样保留，不要修正。
+如果参考源码本身没有处理某种情况，输出也不处理。参考源码某处看起来像是 bug 或缺失，原样保留。
 
-**唯一例外——响应字段类型安全**：对 API 响应中的数组字段调用 `.map()`/`.filter()`/`.some()`/`.every()` 前，**必须加类型保护**（`(x || []).method()` 或 `Array.isArray(x) ? x.method() : []`）。分包环境下 API 响应可能因鉴权不完整等原因返回异常结构（字段为 `null`/对象而非数组），不加保护会抛 `TypeError` 崩溃。这不是"添加源码中不存在的逻辑"，而是保证源码逻辑在分包环境下不崩溃的必要防御。
 
 #### C.2 禁止丢弃（源码中存在的逻辑）
 
@@ -106,6 +110,7 @@ metadata:
 
 - **鉴权参数完整保留**：见 `references/AUTH_MIGRATION.md`；生成后按 AUTH_MIGRATION §6 自检
 - **依赖完整内联**：阶段 3.2 追踪到的依赖，阶段 5 完整拷贝到分包
+- **响应字段类型安全**：对 API 响应中的数组字段进行处理前，加空保护（`(x || []).method()` 或 `Array.isArray(x) ? x.method() : []`）。
 
 ### D. wx API 白名单（每次生成必须对照）
 
@@ -132,46 +137,55 @@ metadata:
 | 图片 | `wx.getImageInfo` |
 | 手机号 | `wx.getPhoneNumber`、`wx.getRealtimePhoneNumber` |
 | 账号 | `wx.getAccountInfoSync`（接口与组件均可调） |
+| 隐私授权 | `wx.requestAgentPrivacyAuthorization({ privacyAgreements })`（弹平台隐私授权卡片，返回 `{ authorized }`；用法见 `references/CODE_TEMPLATES.md` 第二节） |
 
-> 支付类、系统选择器/采集（`choose*` / `scanCode` / `saveImageToPhotosAlbum`）、主动打开原生页/面板（`openLocation` / `makePhoneCall` / `openDocument` / `shareAppMessage` / `openSetting` / `openPrivacyContract`）**不在接口侧**——见 D.2 / `references/JSAPI_WHITELIST.md §2.1`（动态组件）。其他场景（人脸核身、微信运动、加密、WiFi、蓝牙/BLE、WebSocket、TCP/UDP、mDNS、传感器等）查 **`references/JSAPI_WHITELIST.md §1`** 完整表。
+> 支付类、系统选择器/采集（`choose*` / `scanCode` / `saveImageToPhotosAlbum`）、主动打开原生页/面板（`openLocation` / `makePhoneCall` / `openDocument` / `shareAppMessage` / `openSetting` / `openPrivacyContract`）、界面反馈（`showToast` / `hideToast`）**不在接口侧**——见 D.2 / `references/JSAPI_WHITELIST.md §2`（组件侧）。其他场景（人脸核身、微信运动、加密、WiFi、蓝牙/BLE、WebSocket、TCP/UDP、mDNS、传感器等）查 **`references/JSAPI_WHITELIST.md §1`** 完整表。
 
-源码用到清单之外的 JSAPI → 按 D.9 判定规则处理。**阶段 1/3/5 每次对照白名单，不要凭印象**。
+源码用到清单之外的 JSAPI → 按 D.9 判定规则处理。阶段 1/3/5 每次对照白名单，不要凭印象。
 
 #### D.2 组件侧白名单
 
-> "组件侧"指原子组件 `Component({})` 内的代码及其引用的纯 JS 模块。组件目录路径**强约束**为 `<skill>/components/<name>/index.{js,json,wxml,wxss}`（与 `mcp.json` 中接口的 `_meta.ui.componentPath` 严格相等）。
+> "组件侧"指原子组件 `Component({})` 内的代码及其引用的纯 JS 模块。`_meta.ui.componentPath` 是相对 skill 目录的组件基路径，对应 `<componentPath>.{js,json,wxml,wxss}`；默认模板使用 `components/<name>/index`。
 
-**完整清单见 `references/JSAPI_WHITELIST.md §2`**（含小程序 AI getContext/getViewContext/expireAllCards/expirePreviousCards、界面 previewMedia/showToast、系统、缓存、文件、账号、位置 openLocation、设备、设置、分享、振动、隐私、地图 MapContext 全方法等）。
+**完整清单见 `references/JSAPI_WHITELIST.md §2`**（含小程序 AI getContext/getViewContext/setRelatedPage/updateModelContext/expireAllCards/expirePreviousCards、界面 previewMedia/showToast/hideToast、系统、缓存、文件、账号、位置 openLocation、设备、设置、分享、振动、隐私、地图 MapContext 全方法等）。组件侧禁用规则（`wx.cloud.*` 及白名单外 JSAPI 不可用、组件与接口全局变量不共享、上下文按使用点获取或 `this._viewCtx` 缓存）同见该文 §2 末段。
 
-**组件侧禁用**：`wx.cloud.*` / 位置 / 登录 / 支付 / 其它任何接口侧业务接口。组件只能收数据（接口返回的 `structuredContent` / `_meta`）、做预览、读系统信息、读写本地缓存、读账号信息、操作 `MapContext`、发声明过能力的网络请求。组件与接口处于不同 JS 上下文，**全局变量不共享**。在 `methods` / tap handler / 异步回调里主动调 `sendFollowUpMessage` / `getDimensions` 时必须现取 `wx.modelContext.getContext(this)` / `getViewContext(this)`，不要通过 `this._modelCtx` 等缓存引用调（详见 `references/COMPONENT_TEMPLATES.md`）。
+> **同步交互状态给模型**：用户在卡片上改了选择（选规格、选时段等）时，在 tap handler 内调 `wx.modelContext.getViewContext(this).updateModelContext({ content: [{ type: 'text', text: '用户选择了大杯' }] })`，让模型感知最新状态。必须在用户的 tap 点击事件回调中调用，不可在异步逻辑或定时器中调用，短时间重复调用会被节流拒绝，`content` 须为非空数组且 `text` 非空。
 
-#### D.3 组件配置（原子组件按需生成 + 网络能力）
+#### D.3 组件配置（原子组件按需生成 + 关联页 + 实时动态能力）
 
-**默认不生成原子组件**。原子接口只返回文本 + `structuredContent` + `handoff`（进接力页，见 D.6）。**仅当用户明确要求生成原子组件（GUI 卡片）时**才生成：对应接口声明 `_meta.ui.componentPath`，并在 `mcp.json` 顶层 `components[]` 声明一条记录，**`path` 必须与该接口 `_meta.ui.componentPath` 字符串完全相等**（含末尾 `/index`，严格相等比对）。网络能力（`permissions.scope.dynamic`）按需声明。
+**默认不生成原子组件**。原子接口只返回文本 + `structuredContent` + `handoff`（进接力页，见 D.6）。**仅当用户明确要求生成原子组件（GUI 卡片）时**才生成：对应接口声明相对 skill 目录的 `_meta.ui.componentPath`，并在 `mcp.json` 顶层 `components[]` 声明一条记录，**`path` 必须与该接口 `_meta.ui.componentPath` 字符串完全相等**。
+
+**`relatedPage` 必填**：卡片标题栏右上角的"进入小程序"入口靠它配置，缺失会导致 `cli preview` / 上传时被平台强校验拦下。取值必须以 `/` 开头（绝对路径），去掉前导 `/` 后是项目 `app.json` 中真实存在的页面（主包 `pages[]` 或分包 `root + page`）；业务上没有对应页面时兜底填首页 `/<app.json.pages[0]>`。通过该入口进小程序的场景值为 1442 / 1443。
+
+`permissions.scope.dynamic` 仅在组件需要 `wx.login` / `wx.checkSession` / `wx.request` / 定时器时按需声明（规则见 `references/JSAPI_WHITELIST.md` §2.1）。
 
 ```json
 {
   "components": [
     {
-      "path": "components/order-list/index"
+      "path": "components/order-list/index",
+      "relatedPage": "/pages/order/list"
     },
     {
       "path": "components/weather-card/index",
+      "relatedPage": "/pages/weather/index",
       "permissions": { "scope.dynamic": { "desc": "声明使用场景" } }
     }
   ]
 }
 ```
 
-运行时若需要给关联页面附加 query 参数，在组件 `created` 里现取 `viewCtx.setRelatedPage({ query })`，示例代码见 `references/CODE_TEMPLATES.md` 第四节。该约束被静态规则强制校验。
+运行时给关联页附加 query 参数：可在组件 `created` 中保存 `this._viewCtx = wx.modelContext.getViewContext(this)`，收到 `NotificationType.Result` 或状态变化后调 `this._viewCtx.setRelatedPage({ query })`；组件可能关联多个页面时再额外传 `path`。也可按使用点获取 `viewCtx` 后调用。示例代码见 `references/COMPONENT_TEMPLATES.md` "关联小程序页面"节。该约束由静态规则校验（V015）。
 
 #### D.4 组件过期态声明（按需，非强制）
 
 默认不生成。**仅当**源业务上存在"卡片到某时刻作废、不应再被点"语义（成交、关店、活动结束、超时）时，在 `components[]` 记录上加 `expirable: true` + 业务化 `expiredText`。声明与调用必须配对。
 
-触发 API 二选一（**不要同时调**）、精细过滤（`componentPaths` / `match: 'latest'`）、代码示例详见 **`references/COMPONENT_TEMPLATES.md` "卡片过期"节**。
+触发 API 二选一（不要同时调）、精细过滤（`componentPaths` / `match: 'latest'`）、代码示例详见 **`references/COMPONENT_TEMPLATES.md` "卡片过期"节**。
 
-#### D.5 半屏页面（按需，非强制，**默认不生成**）
+#### D.5 半屏页面（按需，**默认不生成**）
+
+> 本节说的半屏页面是**另开一个小程序页面**（`openDetailPage`），运行环境等同普通小程序页面；与原子组件自身展开成半屏的 `collapsible-view` 不是一回事，选用辨析见 `references/HALF_SCREEN.md` §4。
 
 仅当源业务确有"详情 / 用户补充信息"语义时挂上。入口仅在原子组件 `methods` 内（`getViewContext(this).openDetailPage`，**原子接口无 `this` 不可调**）。半屏内上行 `sendFollowUpMessage`、禁用清单（跳出类 / 页面路由 / 聊天工具 / 广告 / 导航组件等）、场景值、关闭按钮适配详见 **`references/HALF_SCREEN.md`**。
 
@@ -181,53 +195,30 @@ metadata:
 
 **何时必须配**：若某原子接口执行完会**停下等用户确认**（展示小程序卡片、等用户点击进小程序），必须为它配置 `pagePath`，否则用户无法进入业务页。纯数据、无停顿接续的接口可不配。
 
-四项适配（详见 `references/CODE_TEMPLATES.md` "handoff 接力页" 节）：
+四项适配（`mcp.json` 配 `_meta.ui.pagePath` → 返回值顶层 `handoff`（对象立即 / 函数延迟两形态，字段 `query` / `payload` / `path`）→ 主包 `app.js` 注册 `wx.onAgentHandoff` → 接力页 `onLoad(query)` 消费）的字段规格与完整代码，见 `references/CODE_TEMPLATES.md` "handoff 接力页"节。
 
-1. **`mcp.json`**：在该接口 `apis[]._meta.ui` 加 `pagePath`（接力页 path，**不含 query**；与 `componentPath` 同级，`componentPath` 仅在生成组件时才有）。
-2. **原子接口返回值**：顶层（与 `content` / `structuredContent` 同级）增加 `handoff`，**兼容两种形态**：
-   - **对象（立即模式，更快）**：`handoff: { query, payload?, card? }`——模型无需筛选数据时直接返回对象，平台即时生成 handoff，链路更短、更快。
-   - **函数（延迟模式）**：`handoff: ({ result }) => ({ query, payload?, card? })`——需要用**模型修改后的 result** 时返回函数，入参对象的 `result` 即模型修改后的完整 result。
-   字段：`query` 为 **string**（页面 query 字符串，如 `'drugId=xxx'`，原样注入 `onLoad(query)` 与 `wx.onAgentHandoff` 回调，宜短）；`payload` 可选（接力页首屏加速数据）；`card` 可选（卡片展示信息，如 `{ title }`）。
-3. **`app.js`**：`onLaunch` 内注册 `wx.onAgentHandoff(cb)`（须早于 handoff 触发的 `onBeforeAppRoute`），把 `{ path, query, payload }` 按 `pageId` 暂存。
-4. **接力业务页**：`onLoad(query)` 中 `query` 为 string（与 `handoff.query` 一致），按页面原有方式解析 query 字符串；若 `wx.onAgentHandoff` 投递了 `payload` 则先 `setData` 加速首屏。
+> **与文本混排链接的分工**：handoff 是把**当前对话流程整段接力进页面**；只想在回复文字中间给一个可点的详情入口时用 `outputSchema` 的 `format: "page-link"`（见阶段 4.2），**不要返回 handoff**。两者可同时存在，互不替代。
 
-平台代做（无需自己实现路由）：按 `pagePath` 打开目标页 → 把 `handoff.query`（string）原样注入 `onLoad(query)` 与 `wx.onAgentHandoff` 回调 → 通过 `wx.onAgentHandoff` 按 `pageId` 投递 `payload`。
+> **禁用**：`wx.openAgent` / `wx.navigateBackAgent` 当前基础库侧未打通，调用会失败——接力页内不要依赖"打开 Agent / 返回 Agent 对话"，后续流程由业务页自行完成。
 
-> **禁用**：`wx.openAgent` / `wx.navigateBackAgent` 当前基础库侧未打通，调用会失败——接力页内**不要**依赖"打开 Agent / 返回 Agent 对话"，后续流程由业务页自行完成。
+#### D.7 不可迁移 JSAPI（接口与组件均禁用）
 
-#### D.7 不可迁移 JSAPI（接口与组件均禁用，高频示例；完整清单见 `references/JSAPI_WHITELIST.md §3`）
+完整清单与替代策略见 **`references/JSAPI_WHITELIST.md` §3**（含 Taro 特有不可迁移项）。高频项：`wx.showModal` / `showLoading` 系、`wx.navigateTo` 系路由、`chooseImage` / `chooseVideo` / `previewImage` 老接口、`setClipboardData` / `getClipboardData`、`getUserInfo` / `getUserProfile`、`createSelectorQuery` / `createCanvasContext`、`pageScrollTo` / `createAnimation`、普通原子组件内 `setTimeout` / `setInterval`。
 
-| 不可用 API | 替代策略 |
-|-----------|---------|
-| `wx.showToast` / `showModal` / `showLoading` / `showActionSheet` 等 UI 反馈 | 结果通过 `content` / `structuredContent` 回馈，小程序 AI 无 loading/modal 概念 |
-| `wx.navigateTo` / `redirectTo` / `switchTab` / `reLaunch` / `navigateBack` | 删除，小程序 AI 不在页面栈内导航 |
-| `wx.chooseImage` / `wx.chooseVideo` / `wx.previewImage`（老接口） | 改用 `wx.chooseMedia`（接口侧）/ `wx.previewMedia`（组件侧） |
-| `wx.setClipboardData` / `getClipboardData` | 跳过 |
-| `wx.getUserInfo` / `getUserProfile` | 改用登录 + 后端资料接口 |
-| `wx.createSelectorQuery` / `createCanvasContext` | 接口侧不适用；组件侧仅允许通过 `this.createSelectorQuery().select('#mapId').context()` 获取 `MapContext`（详见 D.2） |
-| `wx.pageScrollTo` / `wx.createAnimation` | 容器不支持滚动；动画用 CSS `transition/animation`（限 opacity/transform） |
-
-> 其它老接口、Taro 特有不可迁移项（Hook、Pinia/Vuex、Vue setup 等）见 `references/JSAPI_WHITELIST.md §3`。
+> **注意区分"两侧都不可用"与"只是换了一侧"**：`showToast` / `chooseMedia` / `scanCode` / `makePhoneCall` 这类**不是全禁**，只是从接口侧移到了组件侧；一侧可用的查 D.1 / D.2 与 `references/JSAPI_WHITELIST.md`。
 
 #### D.8 `button` 的 `open-type` 改写
 
-组件内 `button` 禁用 `open-type`（`share` / `getPhoneNumber` / `getRealtimePhoneNumber`）→ 去掉 `open-type`，改 `bindtap`，在 tap handler 内调对应白名单 JSAPI（`wx.shareAppMessage` / `wx.getPhoneNumber` / `wx.getRealtimePhoneNumber`）。
+组件内 `button` 禁用 `open-type`（`share` / `getPhoneNumber` / `getRealtimePhoneNumber`）→ 去掉 `open-type`，改 `bindtap`，在 tap handler 内调对应白名单 JSAPI（`wx.shareAppMessage`；手机号相关须放在原子接口侧完成，见 D.1 / D.2）。
 
 #### D.9 判定规则
 
-1. 能力**仅能**通过不可迁移 JSAPI 实现（如"扫码核验"且源码无网络 API 替代）→ 触发阻断规则 B
-2. 能力核心逻辑可用网络请求实现 → 生成纯网络请求版本，丢掉不可迁移的 JSAPI 调用
-3. 老接口有白名单内新接口替代（`chooseImage` → `chooseMedia`、`previewImage` → `previewMedia`）→ 自动替换
+按 `references/JSAPI_WHITELIST.md` §4 三条执行（仅能不可迁移 JSAPI 实现且无替代 → 阻断 B；核心逻辑可用网络请求实现 → 纯网络请求版本；老接口有白名单内替代 → 自动替换）。自动替换时**同时确认替代接口所在的一侧**（多数只在组件侧可用）。
 
 ### E. 原子组件约束
 
-- 仅支持 `tap` 事件
-- **支持的内置组件**：`view`（含 `hover-class`）/ `text`（不含 `user-select`）/ `image`（仅网络地址）/ `map` / `button`（**不含 `open-type`**）/ `canvas` / `scroll-view`（**仅横向滚动 `scroll-x`，禁纵向 `scroll-y`**）
-- **不支持的内置组件**：`swiper` / `swiper-item` / `input` / `textarea` / `picker` / `picker-view` / `checkbox` / `radio` / `form` / `label` / `slider` / `switch` / `editor` / `rich-text` / `icon` / `progress` / `navigator` / `web-view` / `movable-area` / `movable-view` / `root-portal` / `match-media` 等
-- `button` 用 `open-type` → 按 D.8 改写为 `bindtap` + 白名单 JSAPI
-- 渲染容器：宽度随屏幕，宽高比 4:1（最小高） ~ 1:1（最大高），**超出裁剪、不支持纵向滚动**（横向超长内容用 `<scroll-view scroll-x="true">` 包裹）
-- 不支持打开小程序接口；不可声明为虚拟组件；组件与接口处于不同 JS 上下文，全局变量不共享
-- **每个可交互元素必须绑 `bindtap`**，tap handler 上行 `content` 数组（① 单 `text` 或 ② `text` + `api/call` 组合，推荐 ②）。详见阶段 5.3 + `references/COMPONENT_TEMPLATES.md` "上行消息"节
+事件 / 内置组件白名单 / 渲染容器 / 实时动态能力 / 动画限制等完整约束，见 `references/COMPONENT_TEMPLATES.md` "重要限制"节；CSS 属性支持范围见 `references/ATOMIC_COMPONENT_CSS.md`。另有两条限制：
+
 - **数据通道禁止 `properties` / `observer` / `dataSource`**：必须通过 `NotificationType.Result` 取 `structuredContent`（详见 `references/COMPONENT_TEMPLATES.md` 与阶段 5.4）
 - **WXML 表达式限制**：`{{ }}` 中不支持数组下标（如 `[0]`）、函数调用（如 `.slice()`）、模板字符串等复杂 JS。需要计算的字段一律在 `index.js` 归一化阶段预处理好再 `setData`
 
@@ -235,51 +226,45 @@ metadata:
 
 ## 执行清单（复制后勾选）
 
-> **产物检查脚本**：每个阶段完成后运行 `node scripts/check-artifacts.mjs <project-path> --stage <N>` 做确定性检查——**只验文件是否存在 + JSON 能解析 + 目录结构正确，不校验文件内容**。有缺失 → 脚本退出码 1 并列出缺失项 + 该回哪个阶段补。**禁止跳过此检查直接进入下一阶段**。不传 `--stage` 时检查全部已应完成的阶段。
-
 ```
-阶段 0 — 业务需求澄清（强制前置）
+阶段 0 — 业务需求澄清（前置）
 - [ ] 判定用户场景是否明确（两项判定）
 - [ ] 不明确 → 最小扫描 + 引导澄清 + 等待确认
-- [ ] 确认是否生成原子组件（用户未明确要求 → 默认不生成，只做原子接口 + handoff）
+- [ ] 确认是否生成原子组件（默认不生成，见 D.3）
 - [ ] 产出"目标业务场景 + 期望原子能力"清单
 
 阶段 1 — 项目扫描
-- [ ] **首检 `lazyCodeLoading`**（缺则阻断 B）
+- [ ] 首检 `lazyCodeLoading`（缺则阻断 B）
 - [ ] 提取 app.json / app.js / project.config.json 关键字段
 - [ ] 产出云开发 / 插件 / storage 初始化清单
-- [ ] 产出 **auth-spec** 两份产物 + 鉴权核对 PASS（见 `AUTH_MIGRATION.md` §2/§3；大项目走 `SUBAGENT_PROTOCOL.md` §2.1/§2.2）
-- [ ] 大项目：产出 `capability-index.json`（见 `SUBAGENT_PROTOCOL.md` §一）
-- [ ] `node scripts/check-artifacts.mjs <project-path> --stage 1`
+- [ ] 落盘 `analysis-auth.md`（鉴权事实 + 逐字代码片段，见 `AUTH_MIGRATION.md` §2/§3；大项目派 subagent ① 鉴权分析，三类中最先）
+- [ ] 大项目：先产能力索引坐标（见 1.0）
 
 阶段 2 — 业务功能识别（用户已明确时跳过）
 - [ ] 产出结构化功能清单 JSON
 - [ ] 用户二次确认
 
 阶段 3 — 接口与 JSAPI 提取 + 可行性校验
-- [ ] 逐能力产 `interface-spec.<cap>.md`（大项目 `SUBAGENT_PROTOCOL.md` §2.3 subagent；小项目见阶段 3.2）
-- [ ] 产 `probe/plan.json` → 执行 probe（每次落盘 `probe/<run-id>.json`）→ 合并 **一份** `merged-result.json`（见 `RUNTIME_PROBE.md`；大项目 plan 由 `SUBAGENT_PROTOCOL.md` §2.4 subagent）
-- [ ] `node scripts/check-artifacts.mjs <project-path> --stage 3`
+- [ ] 逐接口分析（小项目直读 / 大项目派 **subagent ② api 分析**，须在 ① 完成后，见 3.2），追加到 `analysis-apis.md`
+- [ ] 按需 probe（两个触发条件，见 3.7）：派 **subagent ③**（须在 ①② 完成后），跑了的回填真实响应到 `analysis-apis.md`
 
 阶段 4 — 原子接口设计
-- [ ] 原子接口清单（含 name / description / inputSchema / outputSchema；进小程序的接口配 _meta.ui.pagePath + 返回 handoff；_meta.ui.componentPath 仅当用户要求生成原子组件时才有）
+- [ ] 原子接口清单（含 name / description / inputSchema；按需声明 outputSchema。进小程序的接口配 _meta.ui.pagePath + 返回 handoff；_meta.ui.componentPath 仅生成组件时才有）
 - [ ] API 依赖图
 - [ ] storage key 清单
 
 阶段 5 — 代码生成
 - [ ] 进小程序的接口已配 _meta.ui.pagePath + 返回值顶层 handoff（见 D.6）
-- [ ] `utils/request.js` 按 `AUTH_MIGRATION.md` §5/§6 生成并自检
-- [ ] 源码忠实度：interface-spec 符合 `SUBAGENT_PROTOCOL.md` 源码忠实铁律；`ensureXxx`/`await` 见 `AUTH_MIGRATION.md` §4/§6
-- [ ] 字段忠实自检（每写完一个 apis/<name>.js 立即做，见 5.8）：其 structuredContent 字段集与 merged-result 该 api 的 probe 真实响应一致
-- [ ] （仅当用户要求生成原子组件时）每个原子组件符合 `ATOMIC_COMPONENT_DESIGN.md` 并走完 `STYLE_MIGRATION.md` 7 步；可交互元素绑 `bindtap`，tap handler 优先上行 `content` 组合（text 简短中文、`name` 在 mcp.json 中存在、`arguments` 对齐 inputSchema），无法映射时退回单 `text`
-- [ ] `skills/{skill-name}/` 目录完整（mcp.json / SKILL.md / index.js / apis/* / utils/*；仅生成组件时含 components/*）
-- [ ] SKILL.md 按 `CODE_TEMPLATES.md` 第五节 5 节结构写完（路由说明，非接口手册）
-- [ ] `node scripts/check-artifacts.mjs <project-path> --stage 5`
+- [ ] `utils/request.js` 按 `AUTH_MIGRATION.md` §5 生成，§6 自检清单逐条过
+- [ ] 每写完一个 `apis/<name>.js` 做字段来源自检（见 5.8）
+- [ ] （生成组件时）组件走 5.1–5.4 前置与模板；`components[]` 每条都填了 `relatedPage`
+- [ ] `skills/{skill-name}/` 目录完整（mcp.json / SKILL.md / index.js / apis/* / utils/*；仅生成组件时含 components/*）；SKILL.md 按 `CODE_TEMPLATES.md` 第五节 5 节结构写完
 
 阶段 6 — 配置集成
 - [ ] app.json 加 agent.skills（每项含 `{ name, description, path }`）+ subPackages
 - [ ] project.config.json 的 packOptions.include 加 skills
-- [ ] `node scripts/check-artifacts.mjs <project-path> --stage 6`
+- [ ] （按需）AGENTS.md + `agent.instruction`；page-meta.json + `agent.pageMetadata`（见 6.1 / 6.2）
+- [ ] 体积与数量上限自查（上限表见 `CODE_TEMPLATES.md` 6.3）
 
 收尾 — 交棒给 wxa-skills-validate
 - [ ] 明确告知用户："请使用 wxa-skills-validate 做校验"
@@ -294,16 +279,16 @@ metadata:
 |------|------|
 | 正常主干 | 0 → 1 → (2) → 3 → 4 → 5 → 6 → 交棒 `wxa-skills-validate` |
 | 用户已明确能力 | 跳过 2，0 → 1 → 3 |
-| 阶段 3 | 3.6 → 3.7（probe，见 `RUNTIME_PROBE.md`）→ 4 |
-| probe 多轮仍失败 | 标 `verified:false` / `[ai-mode:UNVERIFIED]`，交棒时声明（见 `RUNTIME_PROBE.md` §四） |
+| 阶段 3 | 3.6 → 3.7（命中触发条件才 probe）→ 4 |
+| probe 环境不可用 | 静态结果照常使用，代码标 `[ai-mode:static]`，交棒时声明未真机验证 |
 | validator 反馈 T1~T6 / A/B/C/D 类错误 | 回本 skill 阶段 5 改代码 |
 | validator 反馈 T7/T8（接口划分 / 依赖链路） | 回本 skill 阶段 4 重设计 |
 | 任一阶段触发阻断规则 B | 立即终止，输出阻断原因 |
 
 **核心原则**：
 
-1. 业务场景不明确时，**必须先澄清后生成**，严禁跳过阶段 0
-2. 每个阶段必须完整产出"产出物清单"中的全部项才能跳转到下一阶段
+1. 业务场景不明确时，**必须先澄清后生成**
+2. 每个阶段完整产出"产出物清单"中的全部项后再跳转到下一阶段
 
 ### 增量与重入
 
@@ -349,7 +334,7 @@ metadata:
    - 希望把哪些业务场景做成小程序 AI 的 SKILL？
    - 每个场景希望暴露给小程序 AI 的原子能力大致是什么？
    - 是否涉及登录态、支付、位置、云开发等敏感能力？
-   - 是否需要生成**原子组件（GUI 卡片）**？**默认不生成**——只做原子接口 + handoff（点小程序卡片进接力页）；仅当你明确需要对话内卡片式 GUI 时才生成。用户未提及即按"不生成"处理。
+   - 是否需要生成**原子组件（GUI 卡片）**？**默认不生成**——只做原子接口 + handoff（点小程序卡片进接力页）；仅当你明确需要对话内卡片式 GUI 时才生成。
 4. **等用户回复后**才能进入阶段 1。严禁在用户确认前扫描源码或生成代码。
 
 **澄清输出清单模板**：
@@ -362,7 +347,7 @@ metadata:
 技术约束：
   - 是否涉及支付/登录/位置：是/否
   - 是否使用云开发：待阶段 1 扫描确认
-  - 是否生成原子组件（GUI 卡片）：是/否（用户未明确 → 默认否，只生成原子接口 + handoff）
+  - 是否生成原子组件（GUI 卡片）：是/否
 ```
 
 ---
@@ -376,30 +361,29 @@ metadata:
 | 规模 | 判定 | 策略 |
 |------|------|------|
 | **小项目** | 页面 ≤ ~30、无多分包 | 主 agent 直接 `read`/`grep` |
-| **大项目** | 页面 > ~30 / 多分包 / 单文件巨大 | 按 `references/SUBAGENT_PROTOCOL.md` 执行（能力索引 → 五类 subagent） |
+| **大项目** | 页面 > ~30 / 多分包 / 单文件巨大 | 按 `references/SUBAGENT_PROTOCOL.md` 执行（能力索引 → 三类 subagent 全派） |
 
 **契约**：
 
 | 项 | 内容 |
 |---|------|
 | 入口条件 | 阶段 0 产出明确 |
-| 产出物 | 配置字段、云开发/插件、**auth-spec**（核对 PASS）、storage 清单；大项目加 `capability-index.json` |
+| 产出物 | 配置字段、云开发/插件、`analysis-auth.md`、storage 清单；大项目附能力索引 |
 | 下一步 | 已明确能力 → 阶段 3；否则 → 阶段 2 |
 | 阻断条件 | 缺 `lazyCodeLoading` / 无源码 / 依赖插件 |
-| 产物校验 | 进入阶段 2/3 前**必须确认以下文件已落盘**：`.ai-mode-skills/auth-spec.md` + `.ai-mode-skills/auth-spec.snippets.txt`（鉴权核对 PASS）；大项目还需 `.ai-mode-skills/capability-index.json`。缺任一 → 回本阶段补落盘 |
 
 ### 1.1 配置扫描
 
 读 `app.json` / `app.js` / `project.config.json`，提取 `pages` / `subPackages` / `tabBar` / 已有 `agent` / `appid` / `packOptions`；扫云开发（`wx.cloud` 调用 / `cloudfunctions/` 目录）与云环境 ID（`wx.cloud.init({ env })`）。**`lazyCodeLoading` 必检**：缺 `"lazyCodeLoading": "requiredComponents"` → 阻断规则 B（不要"代为补全"）。云开发项目同时扫 `cloudfunctionRoot/<fn>/index.js` 的入参/返回结构。
 
-### 1.2 鉴权逻辑扫描（必做）
+### 1.2 鉴权逻辑扫描
 
-按 `references/AUTH_MIGRATION.md` §2/§3 落盘 `<源项目>/.ai-mode-skills/auth-spec.md` + `auth-spec.snippets.txt`（事实结构化 + 代码 verbatim 拷贝，禁止把签名写成步骤数组）。
+按 `references/AUTH_MIGRATION.md` §2/§3 落盘 `<源项目>/.ai-mode-skills/analysis-auth.md`（鉴权事实结构化 + 逐字代码片段，签名函数体不写成步骤数组）。
 
-- **小项目**：主 agent 读 `app.js`/request 封装/登录文件，自行填产物
-- **任意规模**：鉴权核对 subagent 回比源码 PASS 后才进阶段 3（大项目鉴权提取见 `SUBAGENT_PROTOCOL.md` §2.1/§2.2）
+- **小项目**：主 agent 读 `app.js`/request 封装/登录文件，自行填写
+- **大项目**：派 **subagent ①（鉴权分析）** 深读 `app.js` / request 封装 / 登录文件 / 签名模块，回传结论摘要（见 `references/SUBAGENT_PROTOCOL.md` §3.1）
 
-> auth-spec 经核对 PASS 后才是"可信事实"。后续阶段 3 / 5.6 直接引用，不重读同一鉴权函数。
+> analysis-auth.md 落盘后即为"可信事实"，后续阶段 3 / 5.6 直接引用，不重读同一鉴权函数。
 
 ### 1.3 主包 storage 初始化扫描（必做）
 
@@ -425,7 +409,6 @@ metadata:
 | 产出物 | 结构化功能清单（JSON）**且已获得用户二次确认** |
 | 下一步 | 用户确认 → 阶段 3 |
 | 阻断条件 | 用户始终无法确认 → 停留本阶段 |
-| 产物校验 | 进入阶段 3 前**必须确认** `.ai-mode-skills/auth-spec.md` + `auth-spec.snippets.txt` 已落盘且核对 PASS（阶段 1 产物）。缺 → 回阶段 1.2 补 |
 
 **动作**：
 
@@ -472,7 +455,7 @@ metadata:
 ]
 ```
 
-**必须将清单发给用户二次确认**才能进入阶段 3。
+**将清单发给用户二次确认**后才能进入阶段 3。
 
 ---
 
@@ -482,11 +465,10 @@ metadata:
 
 | 项 | 内容 |
 |---|------|
-| 入口条件 | 已有用户确认的目标原子能力清单 + 已 PASS 的 auth-spec |
-| 产出物 | 逐能力 `interface-spec.<cap>.md`（真实入口 + 请求构造 + 每入参赋值来源 + `authRefs` 引用 auth-spec + `response.pendingProbe`）+ 可行性校验结果 |
+| 入口条件 | 已有用户确认的目标原子能力清单 + 已落盘的 `analysis-auth.md` |
+| 产出物 | `analysis-apis.md`（每接口：真实入口 + 请求构造 + 每入参赋值来源 + 鉴权引用 + 响应字段与来源标记）+ 可行性校验结果 |
 | 下一步 | 所有能力均找到对应实现 → 阶段 4 |
 | 阻断条件 | 任一能力找不到对应实现 / 依赖链路含插件 → 阻断规则 B |
-| 产物校验 | 进入阶段 4 前**必须确认以下文件已落盘**：每个能力的 `.ai-mode-skills/interface-spec.<name>.md` + `.ai-mode-skills/merged-result.json`（含 probe 回填的真实响应）+ `.ai-mode-skills/probe/plan.json`。任一 api 仍 `pendingProbe` → 禁止进入（回 3.7 补 probe）；缺 interface-spec → 回 3.2 补 |
 
 详细匹配模式见 `references/ANALYSIS_PATTERNS.md`。
 
@@ -494,11 +476,22 @@ metadata:
 
 **3.2 依赖追踪（读真实源码，逐字复刻）**：
 
-逐能力先定位**承载它的真实交互入口**——源码中触发该能力的那段代码（页面生命周期 `onLoad`/`onShow`、按钮 / 输入框等事件 handler，或对应业务函数）。**该入口实际调用的接口，就是这个能力的唯一标准接口**；连同它传入的分支参数（类型 / 模式标志位等）一起逐字复刻。能力与接口是一一对应关系，不要在多个名字相近的接口间"挑一个更好实现的"——一切以源码真实入口为准。
+逐能力先定位**承载它的真实交互入口**——源码中触发该能力的那段代码（页面生命周期 `onLoad`/`onShow`、按钮 / 输入框等事件 handler，或对应业务函数）。**该入口实际调用的接口，就是这个能力的唯一标准接口**；连同它传入的分支参数（类型 / 模式标志位等）一起逐字复刻。能力与接口一一对应，不在多个名字相近的接口间"挑一个更好实现的"——一切以源码真实入口为准。
 
-**3.3 鉴权依赖确认**：结合 auth-spec，对每个目标接口确认 ① 是否需要登录态 ② token 来源（storage 直读 / 需先登录）③ 登录方式（`wx.login` + 换 token / 其他）。interface-spec 只填 `authRefs` 引用 auth-spec（`requiresLogin` / `signing` / `dynamicValues` / 通用参数 inherit），**不重新定义鉴权事实**，避免与 auth-spec 漂移。详见 `AUTH_MIGRATION.md` §2/§5。
+**每个入参追到真实赋值来源**：不止复刻 `wx.request` 那一行——每个请求字段继续向上追：`页面 data` ← `onLoad`/`onShow`/事件回调 ← JSAPI / `wx.getStorageSync` / `globalData` / 用户输入。动态值（定位、设备、登录态等）标注到 analysis-apis.md，阶段 5 生成 `ensureXxx()`（见 `AUTH_MIGRATION.md` §4）。**来源未追清时禁止用固定值兜底**；正常路径 + 失败/缺省分支与主包一致。
 
-**3.4 签名 / 可请求性**：若接口请求含签名 / 反爬字段（sign / timestamp+nonce / 指纹等），记入 auth-spec §2.6（`id` / `scope` / 触发 / 密钥来源 / 输出字段 / 依赖模块 / 原文片段指针），函数体 verbatim 入 `auth-spec.snippets.txt`。**不得因「更好实现」换接口或简化签名**——签名一错全废。可请求性判定：依赖验证码/短信等运行时人机交互 → `replicable: false` + `blockers` → 阻断或人工接入。
+> **定位迁移与鉴权同级**：接口入参含坐标/定位时，与鉴权一样不可跳过——追到真实来源、阶段 5 生成 `ensureLocation()` 实调 `wx.getLocation` 取真值，禁止硬编码或只读缓存兜底（细则见 `AUTH_MIGRATION.md` §4）。
+
+**按规模分流**（防爆上下文）——主 agent **不预先读源码判断接口复杂度**
+
+- **小项目**：主 agent 逐接口直读（真实入口 handler → 调用处 → 请求构造）
+- **大项目**：每能力派 1 个 **subagent ②（api 分析）** 深读**业务层逻辑**（入参来源 / 返回结构 / 跳转链），回传结论摘要。须在 ①（鉴权分析）完成后启动；鉴权事实已由 ① 落盘 `analysis-auth.md`，② 只引用结论（标行号）、不重复探测鉴权链路
+
+读取预算（坐标直达 / 只读 1 跳依赖 / 单次 ≤ ~5 文件 / 逼近上限回传待确认）与回传纪律（只回 ≤20 行结论摘要、零源码原文）见 `references/SUBAGENT_PROTOCOL.md` §四。
+
+**3.3 鉴权依赖确认**：结合 analysis-auth.md，对每个目标接口确认 ① 是否需要登录态 ② token 来源（storage 直读 / 需先登录）③ 登录方式（`wx.login` + 换 token / 其他）。analysis-apis.md 只填鉴权引用（`requiresLogin` / `signing` / `dynamicValues` / 通用参数 inherit），**不重新定义鉴权事实**，避免与 analysis-auth.md 漂移。详见 `AUTH_MIGRATION.md` §2/§5。
+
+**3.4 签名 / 可请求性**：若接口请求含签名 / 反爬字段（sign / timestamp+nonce / 指纹等），记入 analysis-auth.md 签名清单（`id` / `scope` / 触发 / 密钥来源 / 输出字段 / 依赖模块 / 原文片段指针），函数体 verbatim 入逐字代码片段节。**不因「更好实现」换接口或简化签名**——签名一错全废。可请求性判定：依赖验证码/短信等运行时人机交互 → `replicable: false` + `blockers` → 阻断或人工接入。
 
 **3.5 插件依赖**：依赖链路含 `requirePlugin` / `require('../plugin/')` / `plugin://` → 阻断规则 B。
 
@@ -522,19 +515,24 @@ metadata:
 请按你实际想暴露的小程序功能确认对应哪个入口（接口由能力入口唯一确定，不以实现难易为取舍）。
 ```
 
-**3.7 运行时探测（probe）**
+**3.7 运行时探测（probe，按需）**
 
-🔴 **生成阶段必做、非 validate 阶段的功能**；跑**源项目**普通开发者工具即可（与agent无关）。完整 SOP 见 **`references/RUNTIME_PROBE.md`**。
+默认不跑 probe，静态分析能定的直接定稿。仅两种情况触发：
 
-**注意，只有使用了 automator，捕获真实的请求响应，才能在生成的时候使用正确的数据结构，禁止猜测接口的返回字段。**
+1. **值是运行时动态下发**：请求中的 URL / header / 签名参数在源码里是运行时拼接（如 `baseUrl` 由 `getApp().globalData` 动态返回），静态读不出真实值
+2. **响应结构无法从源码消费点确定**：接口返回大量字段但页面只用一部分，且消费点看不出字段层级 / 嵌套结构
 
-要点：
+命中任一 → 派 subagent ③（probe） 执行整段闭环（写 `probe/plan.json` → 跑 probe → 回填 `analysis-apis.md`；须在 ①② 完成后启动。指令与读取边界见 `references/SUBAGENT_PROTOCOL.md` §3.3；plan 格式、环境要求、result 字段见 `references/RUNTIME_PROBE.md`）：
 
-1. 选出的每个业务 `api_name` 各一条 plan 条目 → 批量 probe（每次执行落盘 `probe/<run-id>.json`，重试可多个）→ 读成功 run 回填 `interface-spec.response` → 合并写**一份** `merged-result.json`（阶段 4 只读此文件，**schema 见 `RUNTIME_PROBE.md` §5.2，`check-artifacts.mjs --stage 3` 校验结构**）
-2. 大项目 plan 由 `SUBAGENT_PROTOCOL.md` §2.4 产出；小项目主 agent 从 interface-spec 写 plan
-3. **一键执行**：`node scripts/probe.mjs --project <源项目> --plan <plan.json>`——默认 `--mode auto`，自动完成 cli open → cli auto → 端口检查 → connect，失败自动重试 3 轮（`--mode connect` 跳过 cli open/auto 需预先拉起；`--mode launch` 不推荐；详见 `RUNTIME_PROBE.md` §四）
-4. 连接失败：**≥3 轮重试**后仍失败 → **必须停下告知用户**"probe 未执行，接口响应结构未经真机验证，请协助排查环境"，等待用户协助或明确同意回退。**禁止模型自行决定回退静态**——必须实际执行 cli open / cli auto / probe 并由输出证明环境不可用；回退后所有接口标 `verified:false` / `[ai-mode:UNVERIFIED]`；**禁止手写 `probe/*.json` 伪造探测结果**
-5. `apis/<name>.js` 顶部须在成功时标注 `[ai-mode:probe]` 注释溯源，失败标注 `[ai-mode:static]`
+```bash
+node scripts/probe.mjs --project <源项目> --plan <plan.json>
+```
+
+每次执行落盘 `probe/<run-id>.json`，读成功 run 的真实响应回填 `analysis-apis.md` 对应接口的响应节（probe run 文件由脚本写，不手写）。
+
+- **probe 成功**：该 api 的响应节标 `sampleSource: probe:<run-id>`，`apis/<name>.js` 顶部注释 `[ai-mode:probe] <run-id> 实际响应字段：…`
+- **probe 没跑或环境不可用**：响应节用源码消费点字段，标 `sampleSource: static-source`，代码顶部注释 `[ai-mode:static]`，交棒时向用户声明未经真机验证
+- **敏感接口不进 plan**：注销/删除/解绑等不可逆接口一律不探测（probe-lib.mjs 内置拦截）；确需探测时在该 plan 项显式写 `"destructive": true` + `"confirmDestructive": true`，且由用户明确要求
 
 ---
 
@@ -544,20 +542,21 @@ metadata:
 
 | 项 | 内容 |
 |---|------|
-| 入口条件 | 确认 3.7 probe 阶段已经执行，`<源项目>/.ai-mode-skills/merged-result.json` 已生成（由 auth-spec + 各 interface-spec 合并、probe 回填响应而成），且每个原子接口所用 api 的真实请求参数与响应数据结构已持久化其中。**任一 api 仍停留在 `pendingProbe` 未探状态则禁止进入本阶段**，鉴权设计直接引 interface-spec 的 `authRefs` → auth-spec |
+| 入口条件 | 阶段 3 完成：`analysis-apis.md` 已有每个原子接口的请求构造与响应字段（probe 跑过用真实响应，没跑用源码消费点），鉴权引用 analysis-auth.md |
 | 产出物 | ① 原子接口清单；② API 依赖图；③ storage key 清单 |
 | 下一步 | 三份产出物齐全 → 阶段 5 |
-| 产物校验 | 进入阶段 5 前确认 `merged-result.json` 存在且无 `pendingProbe` 残留（阶段 3 产物已在阶段 3 入口条件校验，此处只复查）|
 
-**4.1 技能划分**：同业务域（商品/订单/地址）原子接口聚合到同一 skill；共享 storage 上下文的接口必须在同一 skill 内；每 skill 推荐 3-8 个原子接口（更多则按子业务拆分）。
+**4.1 技能划分**：同业务域（商品/订单/地址）原子接口聚合到同一 skill；共享 storage 上下文的接口在同一 skill 内；每 skill 推荐 3-8 个原子接口（更多则按子业务拆分）。
 
-**4.2 接口字段**：每条接口含 `name`（驼峰、全局唯一）/ `description`（含内部串联操作，帮助小程序 AI 决策）/ `inputSchema`（仅小程序 AI 需从用户获取的参数；无参用 `{"type":"object","properties":{}}`）/ `outputSchema`（对应 `structuredContent`）/ `_meta.ui.pagePath`（**按需**，接力页 path、不含 query；"执行完停下等用户确认"类接口需配，配合返回值 `handoff`，详见 D.6）/ `_meta.ui.componentPath`（**仅当用户明确要求生成原子组件时**才声明，格式 `components/xxx/index`；声明则组件目录必须 4 文件齐全）。
+**4.2 接口字段**：每条接口必含 `name`（驼峰、全局唯一）/ `description`（含内部串联操作，帮助小程序 AI 决策）/ `inputSchema`（仅小程序 AI 需从用户获取的参数；无参用 `{"type":"object","properties":{}}`）；按需加 `outputSchema`（建议填写；接口返回有明确字段结构的 `structuredContent` 或使用 `page-link` 时声明，依据 analysis-apis.md 的响应字段）/ `_meta.ui.pagePath`（**按需**，接力页 path、不含 query；"执行完停下等用户确认"类接口需配，配合返回值 `handoff`，详见 D.6）/ `_meta.ui.componentPath`（仅生成组件时声明，规则见 D.3；声明则同基路径 `.js` / `.json` / `.wxml` / `.wxss` 文件齐全）。
 
-> **多模态入参**：当接口需要用户上传图片（如 P 图、图像识别）时，对应 `inputSchema.properties.<field>` 加 `"format": "image"`，类型为 `string`（运行时填本地图片路径）。小程序 AI 输入框会据此识别为多模态字段、引导用户上传图片。
+> **多模态入参**：当接口需要用户上传图片或文件（如 P 图、图像识别、文件解析）时，对应 `inputSchema.properties.<field>` 加 `"format": "image"` 或 `"format": "file"`，类型为 `string`（运行时填本地路径）。小程序 AI 输入框会据此识别为多模态字段、引导用户上传。
 
-> **敏感接口标记**：阶段 2 已规定敏感接口默认不收集为原子能力。若因用户明确要求或疏漏导致敏感接口进入阶段 4，**必须**在 `probe/plan.json` 对应 api 项写 `"destructive": true` 和 `"destructiveReason": "<一句话原因>"`（probe 据此跳过）。判定原则与关键词清单见阶段 2
+> **文本混排链接（`page-link`）**：若某接口返回的数据天然对应小程序页面（商品、订单、门店等），且希望模型在**回复正文里内联可点蓝链**，在 `outputSchema` 中把页面路径字段标成 `{ "type": "string", "format": "page-link", "x-link-text-field": "<同级描述字段名>" }`，接口 `structuredContent` 按 schema 返回真实页面路径即可，平台会渲染成 `#小程序：名称/描述`。字段约束与完整示例见 `references/CODE_TEMPLATES.md` 第四节。**与 handoff 的区别**：`page-link` 只给一个详情入口，handoff 是把整段流程接力进页面——只想要前者时不要返回 `handoff`。
 
-**4.3 进小程序方式（默认 handoff，不默认生成组件）**：默认**不生成原子组件**——需接续操作/查看详情的接口，配 `_meta.ui.pagePath` + 返回 `handoff`（见 D.6），用户点小程序卡片进接力页。**仅当用户明确要求生成原子组件（GUI 卡片）时**，才按返回值类型对照组件模板（详见 `references/COMPONENT_TEMPLATES.md`）：列表/卡片项 → 通用列表；详情/单对象 → 详情卡片；购物车/带数量总价 → 购物车；下单成功/支付结果/操作确认 → 状态结果。
+> **敏感接口标记**：阶段 2 已规定敏感接口默认不收集为原子能力。若因用户明确要求或疏漏导致敏感接口进入阶段 4，必须在 `probe/plan.json` 对应 api 项写 `"destructive": true` 和 `"destructiveReason": "<一句话原因>"`（probe 据此跳过）。判定原则与关键词清单见阶段 2
+
+**4.3 进小程序方式（默认 handoff）**：需接续操作/查看详情的接口，配 `_meta.ui.pagePath` + 返回 `handoff`（见 D.6），用户点小程序卡片进接力页。生成原子组件时（规则见 D.3），按返回值类型对照组件模板（详见 `references/COMPONENT_TEMPLATES.md`）：列表/卡片项 → 通用列表；详情/单对象 → 详情卡片；购物车/带数量总价 → 购物车；下单成功/支付结果/操作确认 → 状态结果。
 
 **4.4 产出物示例**（默认形态：无组件，配 handoff）：
 
@@ -572,8 +571,6 @@ metadata:
   "_meta": { "ui": { "pagePath": "/pages/goods/list" } }
 }]
 ```
-
-> 用户明确要求生成原子组件时，才在 `_meta.ui` 追加 `componentPath: "components/item-list/index"` 并生成组件目录。
 
 API 依赖图（仅在通过 storage 传上下文时必备）：
 
@@ -592,39 +589,25 @@ storage key 命名统一 `skills_{skillName}_{dataName}`，列表含 `key` / 写
 
 | 项 | 内容 |
 |---|------|
-| 入口条件 | 阶段 4 三份产出物齐全；`.ai-mode-skills/` 源码忠实产物齐全（`auth-spec.md` / `merged-result.json` / `probe/plan.json` + 每个 api 的 `interface-spec.<name>.md`）——缺任一则回对应阶段补落盘（auth-spec→1.2、interface-spec→3.2、merged-result→3.7） |
-| 产出物 | 完整的 `skills/{skill-name}/`（`mcp.json` / `SKILL.md` / `index.js` / `apis/*` / `utils/*` / `components/*`）；每个 `apis/<name>.js` 经 5.8 字段忠实自检 |
+| 入口条件 | 阶段 4 三份产出物齐全；`.ai-mode-skills/analysis-auth.md` + `analysis-apis.md` 已落盘——缺则回对应阶段补（analysis-auth→1.2、analysis-apis→3.2） |
+| 产出物 | 完整的 `skills/{skill-name}/`（`mcp.json` / `SKILL.md` / `index.js` / `apis/*` / `utils/*` / `components/*`）；每个 `apis/<name>.js` 经 5.8 字段来源自检 |
 | 下一步 | 代码生成完成 → 阶段 6 |
 | 阻断条件 | 产出物缺失 → 停留本阶段补齐 |
 
 代码模板见 `references/CODE_TEMPLATES.md`、组件模板见 `references/COMPONENT_TEMPLATES.md`、**设计规范见 `references/ATOMIC_COMPONENT_DESIGN.md`（最高优先级）**、CSS 实现规范见 `references/ATOMIC_COMPONENT_CSS.md`。
 
-### 5.1–5.4 组件四个强制前置（**仅当用户明确要求生成原子组件时**适用；写任何组件 WXML/WXSS/JS 前必须按序走完）
+### 5.1–5.4 组件四个前置（仅生成组件时适用，见 D.3；写任何组件 WXML/WXSS/JS 前按序走完）
 
-> 默认不生成原子组件 → 本节整节跳过，只生成原子接口 + handoff。仅当用户明确要求生成 GUI 卡片时才执行。
->
-> 一旦要生成组件，进入阶段 5 前模型必须**完整阅读** `references/COMPONENT_TEMPLATES.md` 和 `references/ATOMIC_COMPONENT_DESIGN.md`，不得跳过。违反此条是导致"接口请求成功但组件不渲染"的常见根因。
+> 生成组件前**完整阅读** `references/COMPONENT_TEMPLATES.md` 和 `references/ATOMIC_COMPONENT_DESIGN.md`。跳过阅读是导致"接口请求成功但组件不渲染"的常见根因。
 
 | 编号 | 主题 | 关键要点 | 详见 |
 |------|------|---------|------|
 | **5.1** 设计规范（最高优先级） | 尺寸/主题/边距/字体/布局/操作区 | ① 5 档宽高比 + 圆角 4px；② 主题色按 §2.1 流程从主包 `app.json`/`app.wxss` 抽（浅 + 暗都抽，wxss 顶部注释"色源=…"链路；主包 6 步都查不到才走 §2.3 兜底）；③ 边距 屏幕 16 / 卡片 12 / 元素 8·16；④ 字号 17/15/12 三档 + 同一基色 0.9/0.45/0.3 透明度分层；⑤ 主轴上下/左右布局；横向超长可用 `<scroll-view scroll-x>`，禁纵向滚动、禁 >2 列网格；⑥ ≤3 控件、主动作 ≤1、动宾文案、主按钮居右 | `references/ATOMIC_COMPONENT_DESIGN.md` |
-| **5.2** 源样式提取 + 字段映射 | 7 步工作流 | 与设计规范冲突时以**设计规范为准**，仅迁移源项目品牌色与字段映射结果。**自检**：wxss 主色是 `#07c160` / `#ff4d4f` 且源页面未用，或 wxml 出现 `item.imageUrl` 但源 API 字段是 `cover`/`pic`/`thumb` — 视为"照抄模板"，必须回炉重做 | `references/STYLE_MIGRATION.md` |
-| **5.3** 组件交互行为 | 组件是小程序 AI 的"回合出口"，不是"页面入口" | 每个组件都要同时考虑"展示什么"+"用户下一步做什么"——按 `mcp.json.apis[].description` + API 依赖图列出下一步，映射到 `mcp.json.apis[].name` **已存在**的接口；不存在则去掉按钮，**不要上行不存在的 name**。每个可交互元素绑 `bindtap` + `hover-class`，关键实体用 `data-*` 携带 | `references/COMPONENT_TEMPLATES.md` "上行消息"节 |
-| **5.4** 组件 JS 强制骨架（数据接入） | 数据只能经 `NotificationType.Result` 下发 | 禁止 `properties` / `dataSource` / `observers`；按 `COMPONENT_TEMPLATES.md` 骨架在 `created` 里绑定 Result 与 Overflow，并打印 `[ai-mode] {componentName} overflow monitor=on` | `references/COMPONENT_TEMPLATES.md` "组件 JS 骨架"节 + "溢出处理模板"节 |
+| **5.2** 源样式提取 + 字段映射 | 7 步工作流 | 与设计规范冲突时以**设计规范为准**，仅迁移源项目品牌色与字段映射结果。**自检**：wxss 主色是 `#07c160` / `#ff4d4f` 且源页面未用，或 wxml 出现 `item.imageUrl` 但源 API 字段是 `cover`/`pic`/`thumb` — 视为"照抄模板"，回炉重做 | `references/STYLE_MIGRATION.md` |
+| **5.3** 组件交互行为 | 组件是小程序 AI 的"回合出口"，不是"页面入口" | 每个组件都要同时考虑"展示什么"+"用户下一步做什么"——按 `mcp.json.apis[].description` + API 依赖图列出下一步，映射到 `mcp.json.apis[].name` **已存在**的接口；不存在则去掉按钮，**不上行不存在的 name**。每个可交互元素绑 `bindtap` + `hover-class`，关键实体用 `data-*` 携带 | `references/COMPONENT_TEMPLATES.md` "上行消息"节 |
+| **5.4** 组件 JS 骨架（数据接入） | 数据只能经 `NotificationType.Result` 下发 | 禁止 `properties` / `dataSource` / `observers`；按 `COMPONENT_TEMPLATES.md` 骨架在 `created` 里绑定 Result 与 Overflow，并打印 `[ai-mode] {componentName} overflow monitor=on` | `references/COMPONENT_TEMPLATES.md` "组件 JS 骨架"节 + "溢出处理模板"节 |
 
-tap handler 优先形态 2（`text` + `api/call` 组合）：
-
-```js
-// 使用点必须现取 ctx；不要用 this._modelCtx 之类的缓存引用
-wx.modelContext.getContext(this).sendFollowUpMessage({
-  content: [
-    { type: 'text', text: '<用户视角的简短中文，例如：选择拿铁>' },
-    { type: 'api/call', data: { name: '<mcp.json 已声明的 api name>', arguments: { /* 对齐该接口 inputSchema */ } } },
-  ],
-})
-```
-
-只有当点击动作无法映射到原子接口时才退回形态 1（单 `text`）。每次上行 `api/call` 前打一行 `[ai-mode] {componentName} send api/call name=... args=...` console.info。**禁止**：组件内直调业务接口、单独发 `api/call` 不带前导 `text`、`arguments` 用占位值、`name` 不在 `mcp.json` 中、只展示不响应的"死"按钮、用 `this._modelCtx.sendFollowUpMessage(...)` 缓存引用调方法。
+tap handler 的 `content` 形态（优先形态 2：`text` + `api/call` 组合）、`name` / `arguments` 对齐规则、日志要求与禁用项，见 `references/COMPONENT_TEMPLATES.md` "上行消息"节。
 
 ### 5.5 目录结构
 
@@ -638,31 +621,30 @@ wx.modelContext.getContext(this).sendFollowUpMessage({
         ├── SKILL.md                      # skill 路由说明
         ├── index.js                      # 接口注册入口
         ├── apis/                         # 原子接口实现（推荐目录；validator 兼容 tools/services/、tools/）
-        ├── utils/                        # 工具模块（目录名不强制，常见 utils/services/helpers）
-        └── components/{component-name}/  # index.js/json/wxml/wxss（路径强约束，与 mcp.json _meta.ui.componentPath 严格相等）
+        ├── utils/                        # 工具模块（目录名不限，常见 utils/services/helpers）
+        └── components/{component-name}/  # 默认组件目录；实际组件文件由 mcp.json 的相对 componentPath 决定
 ```
 
 > **目录分层**：跨 skill **禁止** `require('../../{otherSkill}/...')`；多 skill 复用走 `skills/_shared/`（不在 `mcp.json` 注册、不调 `registerAPI`）。
 
 ### 5.6 鉴权代码生成
 
-按 `AUTH_MIGRATION.md` §5/§6 生成 `utils/request.js` + `index.js`；模板见 `CODE_TEMPLATES.md`。生成后过 AUTH_MIGRATION §6 自检；interface-spec 忠实度见 `SUBAGENT_PROTOCOL.md` 源码忠实铁律。
+按 `AUTH_MIGRATION.md` §5/§6 生成 `utils/request.js` + `index.js`；模板见 `CODE_TEMPLATES.md`。生成后过 AUTH_MIGRATION §6 自检清单（逐条）。
 
 ### 5.7 mcp.json + 技能自身 SKILL.md + 返回值 + 日志
 
-- **`mcp.json`**：顶层 `{ "apis": [...] }`，每项必含 `name` / `description` / `inputSchema` / `outputSchema`；进小程序的接口按需加 `_meta.ui.pagePath`（配合返回值 `handoff`）；`_meta.ui.componentPath` 与 `components[]` **仅在用户明确要求生成原子组件时**才有（`components[]` 声明组件网络能力，详见 D.3）。完整字段示例见 `references/CODE_TEMPLATES.md` 第四节
-- **技能自身 `SKILL.md`**（**文件名严格全大写**）定位"路由说明"，**只允许 5 节按序**：能力域定位 → 触发场景（用户原话 few-shot）→ 不适用范围 → 前置条件 → 使用顺序。**通篇禁止**：驼峰 apiName / `inputSchema` / `outputSchema` / 参数表 / 返回值表 / `componentPath` / storage key / 接口依赖图 / 安装 CLI 运维。完整模板见 `references/CODE_TEMPLATES.md` 第五节
-- **返回值格式**：`{ isError?, content: [{type:'text', text}], structuredContent?, _meta?, handoff? }`——`content` 给 LLM 文本，`structuredContent` 对应 `outputSchema`，`_meta` 对 LLM 不可见可传 UI 组件；`handoff`（**进小程序按需**，顶层与上述字段同级）为 `{ query: string, payload? }`，承接卡片点击进接力页，详见 D.6
-- **日志规范**：原子接口必打 入口 / 入参 / 请求前后 / 出口 / catch；原子组件必打 `created`/`attached` / 收到 Result / `setData` / `NotificationType.Overflow`（**必监听**，用于校验裁剪）。统一前缀 `[ai-mode]`。**日志不打够等于没日志**——真机失败看不到关键节点 → 回阶段 5 补齐重跑
+- **`mcp.json`**：顶层 `{ "apis": [...] }`，每项必含 `name` / `description` / `inputSchema`；`outputSchema` 可选，建议填写，接口返回有明确字段结构的 `structuredContent` 或使用 `page-link` 时应声明。进小程序的接口按需加 `_meta.ui.pagePath`（配合返回值 `handoff`）；`_meta.ui.componentPath` 与 `components[]` 仅生成组件时才有（`components[]` 的 `relatedPage` 必填、实时动态能力按需，详见 D.3）。体积上限见 `references/CODE_TEMPLATES.md` 6.3（计算时会去掉所有 `outputSchema`）。完整字段示例见 `references/CODE_TEMPLATES.md` 第四节
+- **技能自身 `SKILL.md`**（**文件名严格全大写**）是业务编排与路由说明，**按 5 节顺序**：能力域定位 → 触发场景（用户原话 few-shot）→ 不适用范围 → 前置条件 → 使用顺序。使用顺序可写业务流程、已注册方法名、前置条件、上下游依赖和跨接口规则；方法名必须与 `mcp.json.apis[].name` 逐字一致。**通篇不写**：`inputSchema` / `outputSchema` / 参数表 / 返回值表 / `componentPath` / storage key / 实现细节 / 安装 CLI 运维。体积上限见 `references/CODE_TEMPLATES.md` 6.3，且只支持单文件、不能引用其它 md。完整模板见 `references/CODE_TEMPLATES.md` 第五节
+- **返回值格式**：`{ isError?, content: [{type:'text', text}], structuredContent?, _meta?, handoff?, apiCalls? }`——`content` 给 LLM 文本，`structuredContent` 有 `outputSchema` 时须与之对齐，`_meta` 对 LLM 不可见可传 UI 组件；`handoff`（**进小程序按需**）为 `{ query?, payload?, path? }`，承接卡片点击进接力页，详见 D.6。`content` / `structuredContent` / `_meta` 体积上限见 `references/CODE_TEMPLATES.md` 6.3
+- **`apiCalls`（按需，流程固定时用）**：返回值顶层加 `apiCalls: [{ name, arguments }]` 可**显式指定下一步要调的原子接口**，省掉模型推理这一跳、链路更快。典型场景：接口内发现未登录 → 返回 `apiCalls: [{ name: 'login', arguments: {} }]`。`name` 必须是当前 skill `mcp.json.apis[]` 中已声明的接口，`arguments` 与其 `inputSchema` 对齐。**只在源业务流程本来就固定衔接时才写**，开放式场景仍交给模型判断
+- **日志规范**：原子接口打 入口 / 入参 / 请求前后 / 出口 / catch；原子组件打 `created`/`attached` / 收到 Result / `setData` / `NotificationType.Overflow`（用于校验裁剪）。统一前缀 `[ai-mode]`。真机失败时靠这些节点定位问题，日志要打全
 
 ### 5.8 字段忠实自检
 
-> 每写完一个 `apis/<name>.js`，就地拿它的 `structuredContent` 字段集与 `merged-result.json` 中该 api 的 `response.fields`（probe 真实响应字段集）比对，防止臆造字段。生成一个查一个，不要攒到收尾。如果没有probe产物，重新执行probe
+> 每写完一个 `apis/<name>.js`，就地核对其 `structuredContent` 字段集：该 api 在 `analysis-apis.md` 有 probe 真实响应的，与真实响应字段比对；没有的，与源码页面实际消费的字段比对。生成一个查一个，不攒到收尾。
 
 - 字段一致 → 通过，继续下一个
-- 缺少/多出字段 → 代码臆造或未忠实 probe，以 probe 为准修正 `structuredContent` 与 `mcp.json` `outputSchema`
-- 该 api 标 `verified:false` / `pendingProbe`（probe 未成功）→ 跳过比对，但交棒时须声明未验证
-
+- 缺少/多出字段 → 代码臆造，以记录为准修正 `structuredContent`；已声明 `outputSchema` 时同步修正该 schema
 
 ## 阶段 6 — 配置集成
 
@@ -678,16 +660,26 @@ wx.modelContext.getContext(this).sendFollowUpMessage({
 
 配置格式见 `references/CODE_TEMPLATES.md` 第六节。关键要点：
 
-- `agent.skills[].path` 指向 `skills/{skill-name}` 目录
-- `subPackages` 中 `skills` 整体作为 `independent: true` 的独立分包；**多 skill 共用同一个分包**——新增 skill 只在 `agent.skills[]` 里追加，**不要**为每个 skill 加一条 `subPackages` 条目
-- `project.config.json` 的 `packOptions.include` 需含 `{ "type": "folder", "value": "skills" }`
+- **多 skill 共用同一个 `skills` 独立分包**——新增 skill 只在 `agent.skills[]` 里追加 `{ name, description, path }`，不为每个 skill 加一条 `subPackages` 条目。注意反过来不成立：**一个 SKILL 不能跨分包**
 - **handoff（按需）**：若有接口配了 `_meta.ui.pagePath` 并返回 `handoff`，在主包 `app.js` 的 `onLaunch` 内注册 `wx.onAgentHandoff`（详见 D.6 与 `references/CODE_TEMPLATES.md` "handoff 接力页" 节）
+
+### 6.1 全局提示词 `AGENTS.md`（按需）
+
+多个 skill 共存、或需要交代整体服务范围 / 背景知识 / 回答风格时，写一个 `AGENTS.md` 并在 `app.json` 用 `agent.instruction` 指向它（相对项目根的路径）。内容定位是"跨 skill 的全局说明"——服务边界、各 skill 之间的关系与选择依据；单个 skill 内部的路由说明仍写在该 skill 自己的 `SKILL.md` 里，不要重复。模板与上限见 `references/CODE_TEMPLATES.md` 6.1 节。
+
+### 6.2 小程序服务直达 `page-meta.json`（按需）
+
+当用户意图**没有对应的原子接口**、只能引导进小程序页面时，配 `agent.pageMetadata` 指向 `page-meta.json`，平台会据此回复"账号卡片"（场景值 1435 / 1436）。条目字段、上限与模板见 `references/CODE_TEMPLATES.md` 6.2 节。
+
+### 6.3 体积与数量上限（生成完自查）
+
+上限表见 `references/CODE_TEMPLATES.md` 6.3 节。超限会在预览 / 上传时被平台拒绝。
 
 ---
 
-## 收尾 — 交棒给 wxa-skills-validate（强制）
+## 收尾 — 交棒给 wxa-skills-validate
 
-阶段 6 完成后，**必须**在回复中明确告知用户：
+阶段 6 完成后，在回复中明确告知用户：
 
 ```
 代码生成与配置集成已完成。下一步请使用 `wxa-skills-validate` skill 对产物进行校验与真机验证：
@@ -698,6 +690,6 @@ wx.modelContext.getContext(this).sendFollowUpMessage({
 wxa-skills-validate 会依次执行：静态校验 → cli agent tool execute → cli agent render → 交付文档。
 ```
 
-**项目校验必须用 subagent 隔离**：当本项目按 `SUBAGENT_PROTOCOL.md` 走 subagent 协议时，校验也**必须派 subagent 执行**（`SUBAGENT_PROTOCOL.md` §2.6），禁止在主 agent 上下文中直接运行 validate。
+仅输出代码不算完成——在对话中显式提示用户切换到校验 skill 后本 skill 才算结束。
 
-**交棒步骤不可省略**。仅输出代码不算完成，必须在对话中显式提示用户切换到校验 skill。
+> **建议**：复杂项目上，交棒后的 `wxa-skills-validate` 全流程可派 subagent 执行（独立上下文窗口，避免校验过程挤占主上下文）。

@@ -9,6 +9,47 @@
 
 ## wxa-skills-generate
 
+### [0.3.0] - 2026-09-04
+
+> 对齐微信官方「小程序 AI 开发模式」文档（2026-09-04 快照）
+
+#### ✨ 新增
+
+- **`apiCalls` 显式指定下一步接口**：原子接口返回值顶层支持 `apiCalls: [{ name, arguments }]`，在流程固定的场景（如"未登录 → 先登录"）跳过模型推理直接指定下一跳。`SKILL.md` 5.7 + `CODE_TEMPLATES.md` §2.1
+- **文本混排链接 `format: "page-link"`**：`outputSchema` 中把页面路径字段标为 `{ type: "string", format: "page-link", "x-link-text-field": "<同级描述字段>" }`，模型会在回复正文里内联 `#小程序：名称/描述` 蓝链。含与 handoff 的分工说明（前者给详情入口，后者整段接力，互不替代）。`SKILL.md` 4.2 + `CODE_TEMPLATES.md` 第四节
+- **隐私授权卡片 `wx.requestAgentPrivacyAuthorization`**：接口侧白名单新增，含 `privacyAgreements` 参数说明与"用户未触发相关功能时不得提前申请授权"的时机约束。`SKILL.md` D.1 + `JSAPI_WHITELIST.md §1` + `CODE_TEMPLATES.md` §2.2
+- **`viewCtx.updateModelContext({ content })`**：组件侧新增，把用户在卡片上的选择同步给模型（须在 tap 手势回调内同步调用、有节流）。`SKILL.md` D.2 + `JSAPI_WHITELIST.md §2` + `COMPONENT_TEMPLATES.md`
+- **`collapsible-view` 半屏原子组件**：加入组件白名单，含"每一项作为直接子节点"的最佳实践、与半屏页面的选择关系。`SKILL.md` E + `COMPONENT_TEMPLATES.md` + `HALF_SCREEN.md`
+- **全局提示词 `AGENTS.md`（`agent.instruction`）**：跨 skill 的全局说明，≤10000 字节。`SKILL.md` 6.1 + `CODE_TEMPLATES.md` 6.1
+- **小程序服务直达 `page-meta.json`（`agent.pageMetadata`）**：无对应原子接口时以账号卡片引导进页面，≤8000 字节。`SKILL.md` 6.2 + `CODE_TEMPLATES.md` 6.2
+- **体积与数量上限清单**：`mcp.json` 24000 / `SKILL.md` 16000 / `AGENTS.md` 10000 / `page-meta.json` 8000 / SKILL ≤30 / 单接口 `content`·`structuredContent`·`_meta` 各 200KB。`SKILL.md` 6.3 + `CODE_TEMPLATES.md` 6.3
+
+#### ♻️ 变更
+
+- **`relatedPage` / `setRelatedPage` 恢复**（撤销 0.2.0 的移除）：官方明确原子组件的"关联小程序页面"为**必填项**，缺失会在 `cli preview` / 上传时被强校验拦下。`components[].relatedPage` 必填（以 `/` 开头、页面真实存在、无对应业务页时兜底首页），运行时用 `setRelatedPage({ path?, query })` 附加参数。`SKILL.md` D.3 + `JSAPI_WHITELIST.md §2` + `CODE_TEMPLATES.md` 第四节 + `COMPONENT_TEMPLATES.md`。校验侧同步恢复 V015
+- **`handoff.card` 移除、`handoff.path` 补齐**：`card` 不在官方字段表内（属臆造），删除；新增 `path`（动态指定页面路径，覆盖固定的 `pagePath`）。明确 handoff 只有 `query` / `payload` / `path` 三个字段，并补充 query 的 `encodeURIComponent` / `decodeURIComponent` 约定
+- **API 可见性按官方 api.md 修正**：D.7 表原先把 `wx.showToast`、`wx.chooseMedia` 等标为"接口与组件均禁用"或"接口侧可用"，实际是**只是换了一侧**——`showToast` / `hideToast` / `chooseMedia` / `previewMedia` 组件侧可用、接口侧不可用。表头新增"注意区分两侧都不可用与只是换了一侧"的提示；D.8 移除 `button` 改写后调 `wx.getPhoneNumber` 的错误示例（手机号只能在接口侧取）
+- **原子组件硬约束补齐**：事件范围补 `image` 的 `load` / `error`（原只写 tap）；`image` 补"仅 png、jpg 格式"；`canvas` 补"仅 2d"；`map` 补"不支持拖动、放大交互"；新增"默认不支持定时器（`setTimeout` / `setInterval`），需声明 `scope.dynamic`"；新增"初始化时即确定卡片高度、之后不可改"。`JSAPI_WHITELIST.md §2.1` 动态组件专属表补入定时器
+- **CSS 能力按官方属性表收紧**：`ATOMIC_COMPONENT_CSS.md` 的支持属性表改为对齐官方「运行机制 - WXSS 属性支持范围」全量表（补 `pointer-events` / 遮罩 `mask-*` / `-wx-line-clamp`），并明确"表里没有的一律不支持"。据此移除三类此前被当作可用的写法：
+  - **动画**：`transition` / `animation` 全部不支持（原文档写"仅支持 opacity/transform"），原"四、动画限制"节改写为"四、没有动画"，状态变化改为 `setData` 切类名
+  - **`overflow`**：`overflow` / `overflow-x` / `overflow-y` 均不在支持表内，组件根节点不再写 `overflow: hidden`，裁剪交给宿主
+  - **`-webkit-line-clamp`**：改用官方的 `-wx-line-clamp`（连带 `display: -webkit-box` / `-webkit-box-orient` 三件套一并去掉）
+  - 同步修正 `ATOMIC_COMPONENT_DESIGN.md`、`COMPONENT_TEMPLATES.md`
+- **多模态入参补 `format: "file"`**：原只写 `image`，官方支持图片与文件两种
+- **`HALF_SCREEN.md` 修正错误引用**：`SKILL.md D.8`（button open-type 改写）→ `D.9`（判定规则）
+
+### [0.2.3] - 2026-09-03
+
+#### ♻️ 变更
+
+- **probe 从「默认全探」降为按需**：仅当请求值运行时动态下发、静态读不出，或响应结构无法从源码消费点确定时触发；环境不可用时静态结果照常使用（代码标 `[ai-mode:static]`）。`RUNTIME_PROBE.md` 重写为按需指南
+- **分析产物合并为两份**：`analysis-auth.md`（鉴权事实 + 逐字代码片段，阶段 1.2 产、写一次读多次）+ `analysis-apis.md`（逐接口规格 + probe 结果摘要，阶段 3 逐接口追加），替代原五类产物（auth-spec.md / auth-spec.snippets.txt / interface-spec.<cap>.md / merged-result.json / capability-index.json）
+- **移除阶段门禁脚本** `scripts/check-artifacts.mjs` 及全部调用——与 `wxa-skills-validate` 静态校验职责重叠
+- **强制词降密**：「必须」38→8、「禁止」23→7、「强制」13→2；仅保留违反即产物失效的硬约束（阻断规则 B、白名单对照、request.js 唯一入口、代码不增不减、组件路径严格相等、鉴权 §6 自检）
+- **收尾校验 subagent 从强制降为建议**
+
+> 对外兼容性：生成产物形态（skills/ 目录结构、mcp.json 字段、handoff 机制、配置集成）不变；probe 阶段编号沿用 3.7、`probe/plan.json` 路径保留，`probe.mjs` / `probe-lib.mjs` / `miniprogram-automator` 依赖保留。
+
 ### [0.2.2] - 2026-07-22
 
 #### ✨ 新增
@@ -111,6 +152,26 @@
 ---
 
 ## wxa-skills-validate
+
+### [0.3.0] - 2026-09-04
+
+> 与 `wxa-skills-generate` 0.3.0 配套，校验规则同步官方 2026-09-04 文档快照。
+
+#### ✨ 新增
+
+- **V015 原子组件必须配置关联小程序页面**（恢复）：`components[]` 中 `relatedPage` 必填、以 `/` 开头、去 query 后须存在于 `app.json` 的主包 `pages[]` 或分包 `root+page`；`components[].path` 与接口 `_meta.ui.componentPath` 严格相等。对应错误类型 T-relatedPage
+- **V020 体积与数量上限**（项目级）：每个 skill 的 `SKILL.md` ≤16000 字节、`AGENTS.md` ≤10000、`page-meta.json` ≤8000、`agent.skills[]` ≤30 条。按 UTF-8 字节数（`Buffer.byteLength`）计算而非字符数；`instruction` / `pageMetadata` 未配置时整项跳过，配置了但文件读不到则报 error；`page-meta.json` 额外做 JSON 可解析校验。对应错误类型 T-limits
+- **V021 静态原子组件禁用网络请求与定时器**：扫描组件 `index.js` 中的 `wx.request` / `wx.cloud` / `setTimeout` / `setInterval`，已声明 `permissions["scope.dynamic"]` 的组件跳过。这类调用不报错只静默失效，故在静态阶段拦下。对应错误类型 T-dynamic
+
+#### ♻️ 变更
+
+- **V003 WXML 白名单**：新增 `collapsible-view` 为允许组件（此前官方支持的写法会被误判为违规）；新增 `image` 非 png/jpg 格式检测；新增非 tap 事件检测（`bindtouchstart` / `bindlongpress` / `bindinput` / `bindchange` 等，`bind:` 写法一并覆盖）
+- **V005 CSS 禁止属性按官方表收紧**：`transition` / `animation` / `@keyframes` 从"仅允许 opacity/transform"改为**全部禁用**；新增禁用 `overflow` / `overflow-x` / `overflow-y`、`-webkit-line-clamp`、`-webkit-box-orient`、`display: -webkit-box`、`gap` / `row-gap` / `column-gap`、`cursor`
+- **`VALIDATE_RULES.md` 补齐 V013 章节**：此前 `SKILL.md` 的修复决策表引用了 V013（mcp.json 体积限制），但规则文档缺该章节，目录从 V012 直接跳到 V014。现补全（含 24000 上限、去 `outputSchema` 计算方式、90% 预警、典型修复）
+- **依赖与前置条件补充**：明确要求开发者工具**服务端口必须开启**（设置 → 安全设置）、调试基础库 ≥3.16.2、AppID 已申请通过「开发模式」、运行中可能弹授权窗需手动授权
+- **D 类修复指引同步**：裁剪修复从 `-webkit-line-clamp` + 根节点 `overflow: hidden` 改为 `-wx-line-clamp` + 根节点不写 `overflow`；数据超量可使用 `collapsible-view`。`CLI_AGENT_REFERENCE.md` 第 2.3 节核对项 ⑤ 同步
+
+> 阶段 4（execute / render）流程本次未改动。
 
 ### [0.2.2] - 2026-07-22
 

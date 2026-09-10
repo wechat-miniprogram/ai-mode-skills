@@ -8,8 +8,8 @@
 
 | Skill | 作用 | 当前版本 |
 |---|---|---|
-| [`wxa-skills-generate`](./wxa-skills-generate/SKILL.md) | **生成**：分析小程序源码，识别业务步骤，提取网络接口与 JSAPI，生成符合微信小程序 AI 开发模式规范的技能分包（`skills/{skill-name}/`），并完成 `app.json` / `project.config.json` 集成 | 0.2.2 |
-| [`wxa-skills-validate`](./wxa-skills-validate/SKILL.md) | **校验**：对 `skills/` 产物执行"静态校验 → 真机执行 → 渲染验证 → 交付文档"闭环；按错误类型就地修复 skill 源文件 | 0.2.2 |
+| [`wxa-skills-generate`](./wxa-skills-generate/SKILL.md) | **生成**：分析小程序源码，识别业务步骤，提取网络接口与 JSAPI，生成符合微信小程序 AI 开发模式规范的技能分包（`skills/{skill-name}/`），并完成 `app.json` / `project.config.json` 集成 | 0.3.0 |
+| [`wxa-skills-validate`](./wxa-skills-validate/SKILL.md) | **校验**：对 `skills/` 产物执行"静态校验 → 真机执行 → 渲染验证 → 交付文档"闭环；按错误类型就地修复 skill 源文件 | 0.3.0 |
 | [`wxa-skills-eval`](./wxa-skills-eval/SKILL.md) | **评测**：端到端评测 skill 的意图理解、轨迹生成与最终答案质量；产出多维度评测报告 | 0.1.18 |
 
 ## 工作流
@@ -50,7 +50,7 @@ skill 会按 6 个阶段（业务澄清 → 项目扫描 → 业务识别 → �
 
 skill 会执行：
 
-1. **静态校验**（V001~V019 规则，目录结构 / `mcp.json` schema / 组件 4 文件齐全 / handoff pagePath 合法性 / handoff query 参数名一致性 / 敏感接口初筛 / WXSS 禁用清单等）
+1. **静态校验**（V001~V021 规则，目录结构 / `mcp.json` schema / 组件 4 文件齐全 / 组件关联页 `relatedPage` / handoff pagePath 合法性 / handoff query 参数名一致性 / 敏感接口初筛 / 体积与数量上限 / WXML 与 WXSS 禁用清单等）
 2. **真机执行**（通过微信开发者工具 CLI 跑每个原子接口，比对 `outputSchema`）
 3. **渲染验证**（截图原子组件，检查溢出、空数据、深色模式）
 4. **就地修复 + 交付文档**

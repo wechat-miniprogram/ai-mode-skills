@@ -7,7 +7,7 @@
 本指南负责**从源项目迁移**：品牌主色、图片/字段名、视觉语义。
 **尺寸档位 / 圆角 / 字号 / 边距 / 主题 / 操作区**由 `ATOMIC_COMPONENT_DESIGN.md` 统一规定——**两者冲突时以设计规范为准**（例如源用 16px 字号、8px 圆角，迁移后仍须用 17/15/12 字号档位 + 4px 圆角）。
 
-`references/COMPONENT_TEMPLATES.md` 中的 WXML/WXSS 只是**结构骨架**。模板里的配色（`#ff4d4f`/`#07c160`）、字号（4vw/3.47vw）、圆角（1.07vw）、图片尺寸、字段名（`imageUrl`/`title`/`price`）均为占位示例，**不得原样复制**。组件根节点禁止写 `max-height` / `min-height` / `height`，否则 `NotificationType.Overflow` 回调会失效。
+`references/COMPONENT_TEMPLATES.md` 中的 WXML/WXSS 只是**结构骨架**。模板里的配色（`#ff4d4f`/`#07c160`）、字号（4vw/3.47vw）、圆角（1.07vw）、图片尺寸、字段名（`imageUrl`/`title`/`price`）均为占位示例，**不得原样复制**。
 
 **自检触发**：若生成的组件 wxss 主色是 `#07c160` 或 `#ff4d4f` 且源页面并未使用这两色、或组件 wxml 里出现 `item.imageUrl` 但源 API 返回字段是 `cover`/`pic`/`thumb`/`image` 之类 — 视为"照抄模板"，必须回本指南重做。
 
@@ -103,7 +103,7 @@ this.setData({ items: normalizedItems });
 | 源页面元素 | 处理方式 |
 |-----------|---------|
 | 交互事件（`touch*`、`longpress`） | 删除，只保留必要的 `tap` |
-| 滚动容器（`scroll-view`） | 仅当源页面是横滚（`scroll-x` / `scrollX`）时保留为 `<scroll-view scroll-x="true">`；纵向滚动（`scroll-y`）改为按 `ATOMIC_COMPONENT_DESIGN.md` §7.2 处理（半屏展示完整数据），容器不支持纵向滚动 |
+| 滚动容器（`scroll-view`） | 仅当源页面是横滚（`scroll-x` / `scrollX`）时保留为 `<scroll-view scroll-x="true">`；容器不支持纵向滚动，纵向内容按 `ATOMIC_COMPONENT_DESIGN.md` §7.2 决策处理 |
 | `swiper` / `picker` | 用 `<view>` 列表平铺 |
 | `navigator` 跳转 | 删除或改为纯文字展示 |
 | `button` | 改为 `<view>` 带 `bindtap` |

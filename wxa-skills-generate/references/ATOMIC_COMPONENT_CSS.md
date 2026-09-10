@@ -35,8 +35,8 @@
 2. 若估算结果可能超过 `100vw`，**主动减少单项高度、精简字段、或用文本省略/多行截断**，而非依赖滚动。
 3. 常见超限场景与对策：
    - 单个 item 内容过丰富 → 精简字段、把长文本改为单行省略
-   - 多行文本 → 用 `-webkit-line-clamp` 限制 1~2 行
-   - 数据条数较多 → 在 `index.js` 计算 `visibleItems` + `omittedCount`，WXML 渲染"还有 N 条未展示"，由宿主的 `100vw` 边界自然兜底裁剪
+   - 多行文本 → 用 `-wx-line-clamp` 限制 1~2 行
+   - 数据条数较多 → 用半屏原子组件 `collapsible-view` 或在 `index.js` 计算 `visibleItems` + `omittedCount` 截断（形态决策见 `ATOMIC_COMPONENT_DESIGN.md` §7.2）
 
 ### 长度单位：推荐使用 `vw`
 
@@ -91,7 +91,7 @@
 
 ## 一、选择器支持
 
-出于性能考虑，**仅支持以下选择器**：
+使用以下选择器：
 - 类选择器：`.my-class {}`
 - ID 选择器：`#my-id {}`
 - 标签名选择器：`view {}`
@@ -151,29 +151,36 @@ view#my-id.my-class .another-class {}
 
 | 分类 | 属性 |
 |------|------|
-| 定位 | `display`(none/inline/inline-block/block/flex)、`position`(relative/absolute)、`box-sizing`、`overflow-x`、`overflow-y` |
+| 定位 | `display`(none/inline/inline-block/block/flex)、`position`(relative/absolute)、`box-sizing` |
+| 可点击性 | `pointer-events`(auto/none) |
 | 颜色 | `color`、`opacity`、`visibility` |
-| Flex | `flex-direction`、`flex-wrap`、`align-items`、`align-self`、`align-content`、`justify-content`、`flex-grow`、`flex-shrink`、`flex-basis`、`aspect-ratio` |
+| Flex | `flex-direction`(row/column)、`flex-wrap`、`align-items`、`align-self`、`align-content`、`justify-content`、`flex-grow`、`flex-shrink`、`flex-basis`、`aspect-ratio` |
 | 背景 | `background-color`、`background-image`、`background-size`、`background-repeat`、`background-origin`、`background-clip`、`background-position` |
+| 遮罩 | `mask-image`、`mask-size`、`mask-repeat`、`mask-origin`、`mask-clip`、`mask-position`、`mask-mode` |
 | 尺寸 | `width`、`height`、`min-width`、`min-height`、`max-width`、`max-height`、`left`、`right`、`top`、`bottom` |
 | 边距 | `padding-*`、`margin-*` |
 | 边线 | `border-*-width`、`border-*-style`(none/solid)、`border-*-color` |
 | 圆角 | `border-*-radius` |
 | 阴影 | `box-shadow`、`text-shadow` |
-| 文本 | `font-size`、`line-height`、`text-align`、`font-weight`、`word-break`、`white-space`、`text-overflow`、`text-indent`、`vertical-align`、`letter-spacing`、`word-spacing`、`font-family`、`font-style` |
+| 文本 | `font-size`、`line-height`、`text-align`、`font-weight`、`word-break`、`white-space`、`text-overflow`、`text-indent`、`vertical-align`、`letter-spacing`、`word-spacing`、`font-family`、`font-style`、`-wx-line-clamp` |
 | 变换 | `transform`、`transform-origin`、`filter`(仅blur) |
-| 动画 | `transition-*`(仅opacity/transform)、`animation-*` |
+
+> 这张表就是渲染引擎的全部属性支持范围（对齐官方「运行机制 - WXSS 属性支持范围」）。**表里没有的属性一律当作不支持**，包括 `overflow` / `overflow-x` / `overflow-y`、`transition`、`animation`、`gap`、`cursor` 等。
 
 ### ❌ 不支持的属性（常见）
 
 | 属性 | 说明 |
 |------|------|
-| `position: fixed/sticky` | 仅支持 `relative` 和 `absolute` |
+| `transition` / `animation` | **不支持动画**。状态变化直接 `setData` 切类名，不要做过渡效果 |
+| `overflow` / `overflow-x` / `overflow-y` | 不在支持范围内。超出部分由宿主容器自然裁剪并通过 `NotificationType.Overflow` 上报；横向滚动用 `<scroll-view scroll-x>`，纵向内容溢出按 `ATOMIC_COMPONENT_DESIGN.md` §7.2 决策 |
+| `-webkit-line-clamp` | 用非标准的 **`-wx-line-clamp`** 代替（取值 `none` 或正整数） |
+| `position: fixed/sticky` | 仅支持 `relative` 和 `absolute`（`static` 会被视为 `relative`） |
 | `display: grid/table/inline-flex` | 仅支持 `none/inline/inline-block/block/flex` |
 | `z-index` | 不支持 |
 | `float`、`clear` | 不支持浮动布局 |
 | `cursor` | 不支持 |
 | `text-decoration` | 不支持 |
+| `gap` / `row-gap` / `column-gap` | 不支持，用 `margin` 控制间距 |
 | `border-style` 其他值 | 仅支持 `none` 和 `solid` |
 | `filter` 其他函数 | 仅支持 `blur()` |
 | CSS 变量 (`--*`) | 不支持 |
@@ -182,18 +189,16 @@ view#my-id.my-class .another-class {}
 
 ## 四、动画限制
 
-`transition` 和 `animation` **仅支持以下属性**：
-- `opacity`（透明度）
-- `transform`（2D/3D 变换）
+卡片渲染引擎的属性支持范围里**没有 `transition`，也没有 `animation`**，`wx.createAnimation` 同样不可用。
 
 ```css
-/* ✅ 支持 */
-.fade { transition: opacity 0.3s ease; }
+/* ❌ 全部不支持 */
+.fade  { transition: opacity 0.3s ease; }
 .slide { transition: transform 0.3s ease; }
-
-/* ❌ 不支持 */
-.wrong { transition: background-color 0.3s ease; }
+.spin  { animation: rotate 1s linear infinite; }
 ```
+
+需要"状态变化"的观感时，直接在 JS 里 `setData` 切换类名，由两套静态样式表现差异；按下反馈用 `hover-class`（这是组件属性，不是 CSS 过渡）。
 
 ---
 
@@ -201,46 +206,38 @@ view#my-id.my-class .another-class {}
 
 ### 容器与溢出处理（必须遵循）
 
-组件根节点**不要写 `max-height` / `min-height` / `height`**——外层尺寸由宿主自动施加，手写高度会让 `NotificationType.Overflow` 回调失效。根节点只需要 `overflow: hidden` + 内部布局；溢出由宿主边界自然裁剪，并通过宿主回调上报。任何可能超出的文本或区域必须通过 CSS 省略样式显式提示"内容已省略"：
+组件根节点由宿主控制尺寸与裁剪；长文本使用下列省略样式：
 
 ```css
-/* ✅ 组件根容器：不写 max-height / min-height / height，宿主自动施加 */
+/* 组件根容器由宿主控制尺寸与裁剪 */
 .card-container {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   padding: 3.2vw;     /* 12px，与 ATOMIC_COMPONENT_DESIGN.md 的"卡片内边距"对齐 */
-  overflow: hidden;   /* 兜底：超出部分被裁剪 */
 }
 
-/* ✅ 内容区域自适应 */
+/* 内容区域自适应 */
 .card-body {
   flex: 1;
-  overflow: hidden;
 }
 
-/* ✅ 单行文本溢出省略（推荐所有潜在长文本都加） */
+/* 单行文本省略 */
 .text-ellipsis {
-  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-/* ✅ 多行文本截断（2 行示例，常用于标题/描述） */
+/* 多行文本截断：2 行 */
 .text-clamp-2 {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  -wx-line-clamp: 2;
 }
 ```
 
 **关键要点：**
-- **根节点禁写 `max-height` / `min-height` / `height`**；尺寸由宿主自动施加，组件自行设置会破坏 `NotificationType.Overflow` 回调
-- 根节点保留 `overflow: hidden` 做兜底
-- 凡**可能超长**的单行文本都加 `text-overflow: ellipsis` 三件套（`overflow:hidden; white-space:nowrap; text-overflow:ellipsis`）
-- 多行文本使用 `-webkit-line-clamp` 截断到合适行数（通常 1~2 行）
-- 生成代码前先估算实际内容总高，若超过 `100vw` 通过减小 item 尺寸或精简字段控制，而非依赖滚动
+- 单行长文本使用 `white-space: nowrap` + `text-overflow: ellipsis`
+- 多行文本使用 `-wx-line-clamp`，通常取 1~2 行
+- 生成代码前先估算实际内容总高，若超过 `100vw` 通过减小 item 尺寸、精简字段或改用 `collapsible-view` 控制
 
 ### 通用样式示例
 
@@ -253,7 +250,6 @@ view#my-id.my-class .another-class {}
   padding: 3.2vw;              /* 12px 内边距 */
   background-color: #f5f5f5;   /* 实色·浅色 */
   border-radius: 1.07vw;       /* 4px 圆角 */
-  overflow: hidden;
   box-sizing: border-box;
 }
 

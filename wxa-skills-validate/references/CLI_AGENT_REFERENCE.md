@@ -222,7 +222,7 @@ toolCallId / sessionId / skill 由 CLI 内部每次自动生成，不暴露也�
 | ② | 数据字段齐全 | setData 字段名与接口返回字段一致 | 所有字段文本可见且非默认值 | 修 WXML 绑定 或 `result.structuredContent.xxx` 访问路径；必要时字段归一化 |
 | ③ | 未被裁剪，列表 ≥ 3 item | 先看 `[ai-mode] <component> overflow monitor=on` 基线日志是否存在（缺失 = 未接入监听，判不通过）；再看有无 `[ai-mode] <component> overflow overflowed=true ...`（或 `data.overflowHeight > 0`）：出现即判裁剪不通过；只有 `monitor=on`、不出现 `overflowed=true` 即判未裁剪通过 | 底部是否存在被裁断的内容（截图仅作为辅助信号，环境不具备图像读取能力时跳过，不作判据） | `overflowed=true`：压缩 item 高度；列表做了 slice 时在 WXML 渲染"还有 N 项未展示"；缺 `monitor=on`：补监听 + 基线日志（见 wxa-skills-generate 的组件 JS 骨架） |
 | ④ | 样式与源页面还原度一致 | — | 字号 / 间距 / 圆角 / 颜色与主包源页面一致（环境不具备图像读取能力时跳过） | 回主包读 `.wxml`/`.wxss`/`app.wxss` 重提视觉 token，覆盖组件 `index.wxss` |
-| ⑤ | 长文本省略生效 | `elementTree` 里可 `grep` 到 `…` 或被 `-webkit-line-clamp` 压缩的文本；同时核对 ③ 判定未裁剪（存在 `monitor=on`、不出现 `overflowed=true`） | 长文本末尾 `…`，无横向溢出（辅助信号） | 给长文本加 `-webkit-line-clamp` / `text-overflow: ellipsis` 省略样式 |
+| ⑤ | 长文本省略生效 | `elementTree` 里可 `grep` 到 `…` 或被 `-wx-line-clamp` 压缩的文本；同时核对 ③ 判定未裁剪（存在 `monitor=on`、不出现 `overflowed=true`） | 长文本末尾 `…`，无横向溢出（辅助信号） | 给长文本加 `-wx-line-clamp`（多行）或 `white-space: nowrap` + `text-overflow: ellipsis`（单行）省略样式 |
 
 > **工具能力自适应**：若当前执行环境不具备图像读取能力（无法以图像方式 `read_file` PNG 或缺少多模态输入通道），**跳过**所有基于截图的核对步骤，仅凭 `consoleMessages.snapshotCard` 的 `[ai-mode]` 日志（尤其是 `overflow`）和 `elementTree` 做判定，不将"无法读取图像"视为失败。
 >

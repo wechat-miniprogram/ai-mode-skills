@@ -3,7 +3,7 @@ name: wxa-skills-validate
 description: 校验和修复小程序 AI SKILLs 产物。在以下场景触发：对 skills/ 目录做静态校验、跑通原子接口、验证原子组件渲染、修复校验报错、输出交付文档。依托微信开发者工具进行真机验证。
 metadata:
   author: Tencent
-  version: '0.2.2'
+  version: '0.3.0'
 ---
 
 # wxa-skills-validate
@@ -13,8 +13,12 @@ metadata:
 ## 依赖
 
 - Node.js ≥ 18（`scripts/*.mjs` 用到 `node:crypto` / 原生 `fetch`）
-- 微信开发者工具已安装，CLI 可执行：`<DEVTOOLS_APP_PATH>/Contents/MacOS/cli -h`（macOS 默认 `<DEVTOOLS_APP_PATH>=/Applications/wechatwebdevtools.app`）
+- 微信开发者工具（Nightly Electron Build 最新版）已安装，CLI 可执行：`<DEVTOOLS_APP_PATH>/Contents/MacOS/cli -h`（macOS 默认 `<DEVTOOLS_APP_PATH>=/Applications/wechatwebdevtools.app`）
+- **开发者工具的服务端口必须开启**：手动打开工具 → 设置 → 安全设置 → 打开「服务端口」。未开启时 CLI 连不上，execute / render 全部失败
+- 调试基础库 ≥ 3.16.2；项目 AppID 已在「微信公众平台 - 基础功能 - AI 能力」申请通过「开发模式」
 - 项目 `project.config.json` 含 `appid`；`app.json` 含 `agent.skills`；每个 skill 目录含 `mcp.json` + `SKILL.md`
+
+> 运行过程中开发者工具可能弹授权窗，需手动授权；未授权会导致原子接口执行失败。
 
 ## 触发条件
 
@@ -41,7 +45,7 @@ metadata:
 | 文件 | 用途 | 加载时机 |
 |------|------|---------|
 | `references/CLI_AGENT_REFERENCE.md` | CLI `agent` 命令参考 | 步骤 4 执行前 |
-| `references/VALIDATE_RULES.md` | validate.mjs 内置的 V001~V019 规则详解 | 出现校验报错需定位 id 时 |
+| `references/VALIDATE_RULES.md` | validate.mjs 内置的 V001~V021 规则详解 | 出现校验报错需定位 id 时 |
 | `references/DELIVERY_TEMPLATE.md` | `DELIVERY.md` 交付模板 | 最终交付时 |
 
 ---
@@ -60,7 +64,7 @@ metadata:
 ```
 阶段 1 — 静态校验 + 编译校验
 - [ ] 运行 `node validate.mjs <project-path>`（单参数，脚本自动发现 skill 分包并决定是否跑 preview）
-- [ ] summary.errors === 0（含 V001~V019），否则按 T1~T9 分类修复后重跑
+- [ ] summary.errors === 0（含 V001~V021），否则按 T1~T9 分类修复后重跑
 - [ ] summary.buildStatus === "pass"（静态 0 error 时 preview 会自动运行；
       若为 "skipped" 说明静态未过，先按上一项修复）
 - [ ] 阅读 Build 行：若 stage=compile + FAIL，说明有语法/编译错误，必须修复
@@ -145,7 +149,7 @@ CLI 缺失不影响静态规则的输出，只会让 build 阶段被 skip。
 
 **执行顺序**（脚本内部闭环）：
 1. 同步 `project.config.json` 的 `packOptions.ignore` + `watchOptions.ignore`（追加 `cli-agent-run/`）
-2. 发现 skill 分包 → 只在分包内跑 V001~V018
+2. 发现 skill 分包 → 只在分包内跑 V001~V021
 3. 有 error → build=`skipped`（节省 preview 成本）；0 error → 调 `cli preview`
 4. 到达 `upload` 阶段视为编译通过；即便上传失败（服务端校验、网络等），也不标记 build 失败
 
@@ -157,7 +161,7 @@ CLI 缺失不影响静态规则的输出，只会让 build 阶段被 skip。
 | **T2 Schema 不一致** | `structuredContent` 与 `outputSchema.properties` 字段不匹配（V009） | `apis/{name}.js` + `mcp.json` | 对齐字段 |
 | **T3 组件绑定不一致** | WXML `{{}}` 与 `setData` 字段对不上（V011） | `components/{x}/index.{js,wxml}` | 对齐绑定 |
 | **T4 组件取值路径错** | `result.structuredContent.xxx` 与接口返回字段不符（V010） | `components/{x}/index.js` | 修访问路径 |
-| **T5 合规性违规** | 非白名单 WXML 标签 / CSS 属性（V003/V005/V006） | 单文件改写 | 用白名单实现替换 |
+| **T5 合规性违规** | 非白名单 WXML 标签 / 事件 / 图片格式 / CSS 属性（V003/V005/V006） | 单文件改写 | 用白名单实现替换：`collapsible-view` 是允许的；`transition` / `animation` / `overflow` / `-webkit-line-clamp` 一律删除（改 `-wx-line-clamp`）；非 tap 事件删除 |
 | **T6 注册缺失** | `mcp.json` 的 `name` 在 `index.js` 未 `registerAPI`，或反之（V007/V008） | `index.js` | 补/删注册 |
 | **T7 依赖链路问题** | storage key 写入方/读取方对不上 | 跨接口 + `utils/util.js` | 跨文件调整 |
 | **T8 原子接口粒度错** | 接口职责重叠 | `mcp.json` + `index.js` + `apis/*.js` | 拆分/合并 `apis[]` |
@@ -169,9 +173,12 @@ CLI 缺失不影响静态规则的输出，只会让 build 阶段被 skip。
 | **T-handoff** | 接力页 `_meta.ui.pagePath` 格式错/页面不存在/带 query，或声明了 pagePath 却未返回 `handoff`（V017） | `mcp.json` + `apis/{name}.js` | pagePath 以 `/` 开头、不含 query、页面真实存在；返回值顶层补 `handoff: { query, payload? }`（详见 wxa-skills-generate `SKILL.md` D.6） |
 | **T-handoff-query** | `handoff.query` 的参数名与接力页 `onLoad` 读取的参数名不匹配（V018） | `apis/{name}.js` | 读接力页 `<pagePath>.js` 的 `onLoad(param)` 确认其读取的 `param.xxx` 名称，将 `handoff.query` 的参数名改为页面实际读取的名称 |
 | **T-destructive** | 接口命中敏感关键词，V019 待模型判断（V019，`destructive:null`） | `cli-agent-run/destructive-manifest.json` | 编辑 manifest 填 `destructive=true`+`destructiveReason`（真敏感）或 `false`+`destructiveReason`（误判如只读查询） |
+| **T-relatedPage** | 组件未在 `components[]` 声明，或 `relatedPage` 缺失 / 缺前导 `/` / 页面不存在（V015） | `mcp.json` + `components/{x}/index.js` | 在 `components[]` 补 `{ path, relatedPage }`（`path` 与接口 `_meta.ui.componentPath` 严格相等，`relatedPage` 以 `/` 开头且页面真实存在，无对应业务页时填首页）；运行时在收到 `Result` 后调 `setRelatedPage({ query })` |
+| **T-limits** | `SKILL.md` / `AGENTS.md` / `page-meta.json` 超字节上限，或 SKILL 数超 30（V020） | 对应文件 / `app.json` | 精简内容（`SKILL.md` 只留 5 节结构，接口契约回 `mcp.json`）；SKILL 过多时合并职责相近的 |
+| **T-dynamic** | 静态原子组件或其相对 JavaScript 依赖里用了 `wx.login` / `wx.checkSession` / `wx.request` / `setTimeout` / `setInterval`，或任意组件代码路径用了云开发（V021） | `<componentPath>.js`、其相对 JavaScript 依赖或 `mcp.json` | 静态组件确有实时需求才在 `components[]` 该条目加 `permissions["scope.dynamic"]`；云开发一律移到原子接口并经 `NotificationType.Result` 下发数据 |
 | **T9 能力无法实现** | 所有候选都违反硬约束 | — | ⛔ 终止，告知用户 |
 
-V001~V018 规则详情见 `references/VALIDATE_RULES.md`。
+V001~V021 规则详情见 `references/VALIDATE_RULES.md`。
 
 **判别口诀**：文件内能改完 → T1~T6；需改 storage 清单或接口划分 → T7/T8；连修复方案都违规 → T9。
 
@@ -489,14 +496,14 @@ node <skill-dir>/scripts/render.mjs \
 
 1. 读产物定位：`consoleMessages.snapshotCard`（主要依据，尤其是 `[ai-mode] ... overflow` 日志）+ `elementTree`（若 CLI 下发，辅助核对字段绑定 / 列表长度 / 空状态文案）；仅在环境具备图像读取能力时，再以图像方式 `read_file` 读 `snapshot.png` 作为样式还原度的辅助信号
 2. 按问题类型改（只改 `components/<name>/`，不动 `mcp.json` / `apis/*`）：
-   - **被裁剪（`[ai-mode] ... overflow overflowed=true` 或 `data.overflowHeight > 0`）**：`index.wxss` 压缩 item 高度、用 `-webkit-line-clamp:1~2`、根节点保留 `overflow: hidden` 但**不要写 `max-height` / `min-height` / `height`**（外层尺寸由宿主自动施加，组件自行设高会让 `NotificationType.Overflow` 回调失效）；数据超量时在 `index.js` 计算 `visibleItems` + `omittedCount = total - visibleItems.length`，WXML 渲染"还有 {{omittedCount}} 条未展示"
+   - **被裁剪（`[ai-mode] ... overflow overflowed=true` 或 `data.overflowHeight > 0`）**：`index.wxss` 压缩 item 高度、用 `-wx-line-clamp:1~2` 截断长文本；根节点**不要写 `overflow` / `max-height` / `min-height` / `height`**（外层尺寸与裁剪都由宿主施加，组件自行设高会让 `NotificationType.Overflow` 回调失效）；单纯列表数据超量时可用半屏原子组件 `collapsible-view` 让卡片自行展开，不要误改成另开半屏页面；只有需要卡片外详情或用户补充信息时才用独立半屏页面。否则在 `index.js` 计算 `visibleItems` + `omittedCount = total - visibleItems.length`，WXML 渲染"还有 {{omittedCount}} 条未展示"
    - **未接入溢出监听（`consoleMessages.snapshotCard` 中找不到 `[ai-mode] ... overflow monitor=on` 基线日志）**：回 wxa-skill-generate 的组件 JS 骨架，在 `created` 中通过 `wx.modelContext.getViewContext(this).on(NotificationType.Overflow, ...)` 绑定监听，并在绑定后同步 `console.info('[ai-mode] {componentName} overflow monitor=on')` 打出基线日志
    - **样式与源页面不一致（还原度不达标）**：回主包读 `.wxml` / `.wxss` + `app.wxss`，重提视觉 token（主色、字号、圆角、间距、分割线、图片比例）覆盖 `index.wxss`。单位推荐 `vw`（`1vw ≈ 7.5rpx`）
    - **图片不展示（软性优化）**：在 `index.js` 的 `NotificationType.Result` 分支做字段归一化（如 `imageUrl: item.imageUrl || item.cover || item.pic || item.thumb || item.image`）
    - **组件上行协议违规**（点击"活"按钮但小程序 AI 拿不到下一跳、或组件自己调业务接口）：上行合法形态有两种：① 单 `text`（自然语言 followUp）；② `text` + `api/call` 组合（结构化 toolCall）——
      `wx.modelContext.getContext(this).sendFollowUpMessage({ content: [{ type: 'text', text }, { type: 'api/call', data: { name, arguments } }] })`，
      `text` 是用户视角的简短中文（≤ 12 字）、`name` 必须在当前 skill `mcp.json.apis[].name` 中存在、`arguments` 字段与目标接口 `inputSchema.properties` 对齐、值从 `e.currentTarget.dataset` / `this.data` 取。
-     违规形态包括：`content` 只含 `api/call` 不含前导 `text`（缺用户上下文，小程序 AI 拿不到意图描述）、缺 `content` 数组直接 `{ type: 'api/call', ... }`、`name` 在 mcp.json 中不存在、`arguments` 字段名错或带占位值、组件内直接 `wx.request` 业务接口、在 handler 里用 `this._modelCtx.sendFollowUpMessage(...)` / `this._viewCtx.getDimensions(...)` 这种缓存引用调方法（必须改为 `wx.modelContext.getContext(this).sendFollowUpMessage(...)` 等现取写法）。
+     违规形态包括：`content` 只含 `api/call` 不含前导 `text`（缺用户上下文，小程序 AI 拿不到意图描述）、缺 `content` 数组直接 `{ type: 'api/call', ... }`、`name` 在 mcp.json 中不存在、`arguments` 字段名错或带占位值、组件内直接 `wx.request` 业务接口。`setRelatedPage` 使用在 `created` 中保存的 `this._viewCtx` 是合法形式，不应按缓存引用报错。
      只改 `components/<name>/index.js` 的 tap handler，**不改 apis/ 和 mcp.json**；每次上行前补一行 `console.info('[ai-mode] {componentName} send api/call name=... args=...')` 便于下次 render 在 `consoleMessages.snapshotCard` 中核验
 3. 改完 `components/<name>/` 后重跑 render（UI 类改动不需要重新 execute，可通过 `--from-execute` 复用现有产物）→ 再次读 `render-result.<name>.json` 的 `consoleMessages.snapshotCard`：基线 `overflow monitor=on` 日志必须存在、且不出现 `overflowed=true`（具备图像读取能力时可附加读取截图作为样式还原度的辅助信号），不得仅依据退出码 0 放行
 4. 上限 5 轮，仍不通过按 C 类退出条件处理
