@@ -4,9 +4,10 @@ import { constants as FS } from "node:fs";
 import { join, resolve, relative, dirname, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { runCli, DEFAULT_CLI_PATH, screenDestructiveCandidates } from "./lib.mjs";
 
-const BUILTIN_RULES = {
+export const BUILTIN_RULES = {
   rules: [
     {
       id: "V001", name: "禁止依赖主包",
@@ -21,79 +22,21 @@ const BUILTIN_RULES = {
         { regex: "import\\s+[^;]+from\\s+['\"]([^'\"]+)['\"]", message: "import 引用超出 skill 分包边界" },
       ],
     },
-    {
-      id: "V003", name: "WXML 组件白名单",
-      stage: "component", level: "error", type: "regex_absent",
-      componentFile: "wxml", targets: [],
-      patterns: [
-        { regex: "<(?!view|text|image|map|button|canvas|scroll-view|collapsible-view|block|template|\\/|!--)[a-zA-Z]", message: "WXML 仅允许 view/text/image/map/button/canvas/scroll-view/collapsible-view 八种组件（含 block/template/注释），不支持 navigator/swiper/input/textarea/picker/checkbox/radio 等" },
-        { regex: "<button[^>]*\\sopen-type\\s*=", message: "原子组件的 button 不支持 open-type 属性（任何 open-type 值均不允许），改为 bindtap + 调用对应 JSAPI" },
-        { regex: "<scroll-view(?![^>]*\\sscroll-x(?:[\\s=>]|$))", message: "原子组件的 scroll-view 必须显式声明 scroll-x（仅支持横向滚动），如：<scroll-view scroll-x=\"true\">" },
-        { regex: "<scroll-view[^>]*\\sscroll-y\\s*=\\s*[\"']?(?:true|\\{\\{\\s*true\\s*\\}\\})", message: "原子组件的 scroll-view 不支持纵向滚动（scroll-y），仅支持横向滚动（scroll-x）" },
-        { regex: "<image[^>]*\\ssrc\\s*=\\s*[\"'][^\"'{]*\\.(?:webp|gif|svg|bmp|avif)\\b", message: "原子组件的 image 仅支持 png / jpg 格式（且仅网络地址）" },
-        { regex: "\\sbind(?:touchstart|touchmove|touchend|touchcancel|longpress|longtap|input|change|submit|scroll|blur|focus|confirm)\\s*=", message: "原子组件仅支持 tap 事件与 image 的 load / error 事件，不支持其它交互事件" },
-        { regex: "\\sbind:(?:touchstart|touchmove|touchend|touchcancel|longpress|longtap|input|change|submit|scroll|blur|focus|confirm)\\s*=", message: "原子组件仅支持 tap 事件与 image 的 load / error 事件，不支持其它交互事件" },
-      ],
-    },
-    {
-      id: "V005", name: "CSS 禁止属性",
-      stage: "component", level: "error", type: "regex_absent",
-      componentFile: "wxss", targets: [],
-      patterns: [
-        { regex: "position\\s*:\\s*fixed", message: "不支持 position: fixed（仅支持 relative/absolute）" },
-        { regex: "position\\s*:\\s*sticky", message: "不支持 position: sticky" },
-        { regex: "z-index\\s*:", message: "不支持 z-index" },
-        { regex: "display\\s*:\\s*grid", message: "不支持 display: grid" },
-        { regex: "display\\s*:\\s*table", message: "不支持 display: table" },
-        { regex: "display\\s*:\\s*inline-flex", message: "不支持 display: inline-flex" },
-        { regex: "display\\s*:\\s*-webkit-box", message: "不支持 display: -webkit-box；多行截断改用 -wx-line-clamp" },
-        { regex: "float\\s*:", message: "不支持 float" },
-        { regex: "text-decoration\\s*:", message: "不支持 text-decoration" },
-        { regex: "--[a-zA-Z][\\w-]*\\s*:", message: "不支持 CSS 变量（--*）" },
-        { regex: "(?:^|[;\\{\\s])transition(?:-[a-z]+)?\\s*:", message: "原子组件不支持动画：transition 不在渲染引擎的属性支持范围内，状态变化改为 setData 切类名" },
-        { regex: "(?:^|[;\\{\\s])animation(?:-[a-z]+)?\\s*:", message: "原子组件不支持动画：animation 不在渲染引擎的属性支持范围内，状态变化改为 setData 切类名" },
-        { regex: "@keyframes\\b", message: "原子组件不支持动画：@keyframes 不可用" },
-        { regex: "(?:^|[;\\{\\s])overflow(?:-x|-y)?\\s*:", message: "不支持 overflow / overflow-x / overflow-y：裁剪由宿主容器完成，横向滚动用 <scroll-view scroll-x>；纵向列表可用 collapsible-view（半屏原子组件），只有需要卡片外详情或用户补充信息时才另开半屏页面" },
-        { regex: "-webkit-line-clamp\\s*:", message: "不支持 -webkit-line-clamp，改用 -wx-line-clamp（取值 none 或正整数）" },
-        { regex: "-webkit-box-orient\\s*:", message: "不支持 -webkit-box-orient；多行截断改用 -wx-line-clamp" },
-        { regex: "(?:^|[;\\{\\s])(?:row-|column-)?gap\\s*:", message: "不支持 gap / row-gap / column-gap，用 margin 控制间距" },
-        { regex: "cursor\\s*:", message: "不支持 cursor" },
-      ],
-    },
-    {
-      id: "V006", name: "CSS 禁止选择器",
-      stage: "component", level: "error", type: "regex_absent",
-      componentFile: "wxss", targets: [],
-      patterns: [
-        { regex: ">\\s*[.#a-zA-Z][\\w-]*\\s*\\{", message: "不支持子选择器 >" },
-        { regex: "\\+\\s*[.#a-zA-Z][\\w-]*\\s*\\{", message: "不支持相邻兄弟选择器 +" },
-        { regex: "~\\s*[.#a-zA-Z][\\w-]*\\s*\\{", message: "不支持通用兄弟选择器 ~" },
-        { regex: "::[a-z-]+\\s*\\{", message: "不支持伪元素选择器 ::" },
-        { regex: ":(hover|focus|active|checked|disabled|first-child|last-child|nth-child)", message: "不支持伪类选择器" },
-        { regex: "\\[[a-zA-Z][\\w-]*[\\^$*~|]?=", message: "不支持属性选择器 []" },
-      ],
-    },
   ],
   crossFileRules: [
     { id: "V002", name: "已注册接口必须为 async function", stage: "registration", level: "error" },
     { id: "V007", name: "定义-注册一致性", stage: "registration", level: "error" },
     { id: "V008", name: "注册-实现一致性", stage: "registration", level: "error" },
     { id: "V009", name: "接口返回值-outputSchema一致性", stage: "output", level: "error" },
-    { id: "V010", name: "组件取值-接口返回一致性", stage: "component", level: "error" },
-    { id: "V011", name: "setData-WXML绑定一致性", stage: "component", level: "error" },
-    { id: "V012", name: "原子接口若关联原子组件则需文件齐全", stage: "component", level: "error",
-      extensions: ["js", "json", "wxml", "wxss"] },
     { id: "V013", name: "mcp.json 体积限制", stage: "registration", level: "error",
       maxChars: 24000 },
     { id: "V014", name: "SKILL.md 必须存在且文件名严格大写", stage: "registration", level: "error" },
-    { id: "V015", name: "原子组件必须配置关联小程序页面", stage: "component", level: "error" },
     { id: "V016", name: "app.json 的 agent.skills[].description 必须存在且非空", stage: "registration", level: "error" },
     { id: "V017", name: "handoff 接力页 pagePath 校验", stage: "registration", level: "error" },
     { id: "V018", name: "handoff query 参数名与接力页 onLoad 一致性", stage: "registration", level: "error" },
     { id: "V019", name: "敏感接口初筛待模型判断", stage: "registration", level: "error" },
     { id: "V020", name: "体积与数量上限", stage: "registration", level: "error",
       limits: { skillMd: 16000, agentsMd: 10000, pageMeta: 8000, maxSkills: 30 } },
-    { id: "V021", name: "静态原子组件禁用网络请求与定时器", stage: "component", level: "error" },
   ],
 };
 
@@ -167,57 +110,41 @@ function findMatchingBracket(text, openIdx) {
 
 const parseMcpApis = raw => (raw && typeof raw === "object" && Array.isArray(raw.apis)) ? raw.apis : [];
 const extractMcpNames = apis => apis.filter(x => x && typeof x.name === "string").map(x => x.name);
-
-function resolveComponentBase(skillDir, componentPath) {
-  if (typeof componentPath !== "string") return null;
-  const trimmed = componentPath.trim();
-  if (!trimmed || trimmed.startsWith("/") || trimmed.endsWith("/") || trimmed.includes("\\") || trimmed.split("/").includes("..")) return null;
-  const skillRoot = resolve(skillDir);
-  const base = resolve(skillRoot, trimmed);
-  return base !== skillRoot && base.startsWith(skillRoot + sep) ? base : null;
-}
-
-async function findDeclaredComponentFiles(skillDir, extension) {
-  let mcp;
-  try {
-    mcp = JSON.parse(await readFile(join(skillDir, "mcp.json"), "utf-8"));
-  } catch (error) {
-    console.warn(`[components] 无法读取或解析 ${join(skillDir, "mcp.json")}`, error);
-    return [];
-  }
-  const files = new Set();
-  for (const item of parseMcpApis(mcp)) {
-    const base = resolveComponentBase(skillDir, item?._meta?.ui?.componentPath);
-    if (base) files.add(`${base}.${extension}`);
-  }
-  return [...files];
-}
-
 function extractRegisterNames(js) {
   return [...js.matchAll(/registerAPI\s*\(\s*['"](\w+)['"]/g)].map(m => m[1]);
 }
 function extractRequireNames(js) {
   return [...js.matchAll(/require\s*\(\s*['"]\.\/apis\/(\w+)['"]/g)].map(m => m[1]);
 }
+/**
+ * 提取 structuredContent 的**顶层**字段名。
+ * 只认 `structuredContent: { ... }` 对象字面量；数组项内的字段（如 items[].goodsId）
+ * 不平铺到顶层——它们对应 outputSchema 的 items.items.properties，平铺会误报。
+ * 返回 null 表示无法静态确定（变量引用 / 工厂函数 / 展开运算符等），交由调用方降级提示。
+ */
 function extractStructuredFields(js) {
-  const fields = [];
-  for (const m of js.matchAll(/structuredContent\s*:\s*\{([^}]+)\}/g))
-    for (const fm of m[1].matchAll(/(\w+)\s*:/g)) fields.push(fm[1]);
-  return fields;
-}
-function extractOutputSchemaFields(schema) {
-  return schema?.properties ? Object.keys(schema.properties) : [];
-}
-function extractPropertiesFields(js) {
   const fields = new Set();
-  for (const m of js.matchAll(/properties\s*:\s*\{([^}]+)\}/g))
-    for (const fm of m[1].matchAll(/(\w+)\s*:/g)) fields.add(fm[1]);
-  return fields;
+  let foundLiteral = false;
+  for (const m of js.matchAll(/structuredContent\s*:\s*\{/g)) {
+    const openIdx = m.index + m[0].length - 1;
+    const closeIdx = findMatchingBracket(js, openIdx);
+    if (closeIdx === -1) continue;
+    foundLiteral = true;
+    const body = js.slice(openIdx + 1, closeIdx);
+    for (const key of collectTopLevelObjectKeys(body)) fields.add(key);
+  }
+  return foundLiteral ? [...fields] : null;
 }
-function extractComponentStructuredFields(js) {
-  return [...js.matchAll(/result\.structuredContent\.(\w+)/g)].map(m => m[1]);
-}
-function collectTopLevelKeys(body, sink) {
+
+/**
+ * 取对象字面量 body 的顶层键名（跳过嵌套对象/数组内部、字符串内容、注释、展开运算符）。
+ *
+ * 支持 ES6 属性简写：`{ orderNo, payAmount }` 等价于 `{ orderNo: orderNo, payAmount: payAmount }`，
+ * 是产物里最常见的写法之一（局部变量名与字段名一致时）。不能因为 token 里没有 `:` 就丢弃——
+ * 那会让 outputSchema.required 里所有简写字段都被误报「接口未返回」。
+ */
+function collectTopLevelObjectKeys(body) {
+  const keys = [];
   let depth = 0, inStr = false, strCh = "", esc = false, cur = "";
   const tokens = [];
   for (const c of body) {
@@ -234,102 +161,77 @@ function collectTopLevelKeys(body, sink) {
     cur += c;
   }
   if (cur.trim()) tokens.push(cur);
-  for (const t of tokens) {
-    const s = t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").trim();
-    if (!s || s.startsWith("...")) continue;
 
+  for (const raw of tokens) {
+    const t = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").trim();
+    if (!t || t.startsWith("...")) continue;
     let d = 0, iS = false, sCh = "", e = false, colon = -1;
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
       if (iS) { if (e) e = false; else if (c === "\\") e = true; else if (c === sCh) iS = false; continue; }
       if (c === "'" || c === '"' || c === "`") { iS = true; sCh = c; continue; }
       if ("{[(".includes(c)) d++;
       else if ("}])".includes(c)) d--;
       else if (c === ":" && d === 0) { colon = i; break; }
     }
-    if (colon === -1) continue;
-    let key = s.slice(0, colon).trim().replace(/^['"`]|['"`]$/g, "");
-    if (key.startsWith("[")) continue;
-    key = key.split(".")[0];
-    if (/^[A-Za-z_$][\w$]*$/.test(key)) sink.add(key);
+    if (colon === -1) {
+      // ES6 属性简写：`{ orderNo }` —— 整个 token 就是一个合法标识符
+      const shorthand = t.trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(shorthand) && !keys.includes(shorthand)) keys.push(shorthand);
+      continue;
+    }
+    const key = t.slice(0, colon).trim().replace(/^['"`]|['"`]$/g, "");
+    if (key.startsWith("[")) continue; // 计算属性名，无法静态确定
+    if (/^[A-Za-z_$][\w$]*$/.test(key) && !keys.includes(key)) keys.push(key);
   }
+  return keys;
 }
 
-function extractSetDataFields(js) {
-  const fields = new Set();
+/**
+ * 递归收集 outputSchema 中标记了 format: "page-link" 的字段及其所在对象的同级字段。
+ * 官方只认 `type: object` + `properties` 与 `type: array` + `items` 两种结构，
+ * oneOf / anyOf / $ref 不展开。
+ * 返回 [{ path, field, schema, siblings, misspelled? }]，siblings 为该字段同级 properties 对象。
+ *
+ * **拼写错误也必须收集**：`pagelink` / `pageLink` / `page_link` 这类大小写或分隔符写错，
+ * 平台同样扫不到，但字段不会进入本函数 → 整条 page-link 校验链（type / x-link-text-field /
+ * 同级字段指向）全部静默跳过。这是「静态能拦、运行时也不报」的一类：isError 为 false、
+ * 数据正常，只有平台匹配服务卡片时才失效。
+ */
+const PAGE_LINK_TYPOS = new Set([
+  "pagelink", "pagelinks", "page_link", "pageLinks", "pagelINK",
+  "pageLink", "PageLink", "PAGELINK", "page-link ", " page-link", "page - link",
+]);
 
-  for (let i = js.indexOf("setData"); i !== -1; i = js.indexOf("setData", i + 7)) {
-    let j = i + 7;
-    while (j < js.length && /\s/.test(js[j])) j++;
-    if (js[j] !== "(") continue;
-    const close = findMatchingBracket(js, j);
-    if (close === -1) continue;
-    const arg = js.slice(j + 1, close).replace(/^\s+/, "");
-    if (!arg.startsWith("{")) continue;
-    const innerClose = findMatchingBracket(arg, 0);
-    if (innerClose !== -1) collectTopLevelKeys(arg.slice(1, innerClose), fields);
-  }
-  for (const m of js.matchAll(/setData\s*\(\s*\{[^}]*['"]([\w.]+)['"]\s*:/g)) fields.add(m[1].split(".")[0]);
-  for (const entry of ["Component", "Page"]) {
-    const entryRe = new RegExp("\\b" + entry + "\\s*\\(\\s*\\{", "g");
-    for (const m of js.matchAll(entryRe)) {
-      const rootOpen = m.index + m[0].length - 1;
-      const rootClose = findMatchingBracket(js, rootOpen);
-      if (rootClose === -1) continue;
-      let depth = 1, inStr = false, strCh = "", esc = false;
-      for (let k = rootOpen + 1; k < rootClose; k++) {
-        const c = js[k];
-        if (inStr) {
-          if (esc) esc = false;
-          else if (c === "\\") esc = true;
-          else if (c === strCh) inStr = false;
-          continue;
-        }
-        if (c === "'" || c === '"' || c === "`") { inStr = true; strCh = c; continue; }
-        if (c === "{") {
-          if (depth === 1 && /(^|[^A-Za-z0-9_$])data\s*:\s*$/.test(js.slice(Math.max(0, k - 32), k))) {
-            const dClose = findMatchingBracket(js, k);
-            if (dClose !== -1) {
-              collectTopLevelKeys(js.slice(k + 1, dClose), fields);
-              k = dClose;
-              continue;
-            }
-          }
-          depth++;
-        } else if (c === "}") depth--;
+function collectPageLinkFields(schema, path = "", siblings = null) {
+  const out = [];
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return out;
+
+  const props = schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)
+    ? schema.properties : null;
+
+  if (props) {
+    for (const [name, sub] of Object.entries(props)) {
+      if (!sub || typeof sub !== "object") continue;
+      const fieldPath = path ? `${path}.${name}` : name;
+      if (sub.format === "page-link") {
+        out.push({ path: fieldPath, field: name, schema: sub, siblings: props });
+      } else if (typeof sub.format === "string" && PAGE_LINK_TYPOS.has(sub.format)) {
+        out.push({ path: fieldPath, field: name, schema: sub, siblings: props, misspelled: sub.format });
+      }
+      out.push(...collectPageLinkFields(sub, fieldPath, props));
+      // 数组项：items 展开一层，同级字段归属数组项对象
+      if (sub.items && typeof sub.items === "object" && !Array.isArray(sub.items)) {
+        out.push(...collectPageLinkFields(sub.items, `${fieldPath}[]`, null));
       }
     }
   }
-  return [...fields];
+  return out;
 }
 
-function extractWxmlBindings(wxml) {
-  const scope = new Set(["item", "index"]);
-  for (const m of wxml.matchAll(/wx:for-item\s*=\s*["']([\w$]+)["']/g)) scope.add(m[1]);
-  for (const m of wxml.matchAll(/wx:for-index\s*=\s*["']([\w$]+)["']/g)) scope.add(m[1]);
-  for (const m of wxml.matchAll(/<wxs[^>]*\smodule\s*=\s*["']([\w$]+)["']/g)) scope.add(m[1]);
-  const stripped = wxml.replace(/<template\s+name=[^>]*>[\s\S]*?<\/template>/g, "");
-  const fields = [];
-  for (const m of stripped.matchAll(/\{\{([\w.$]+)/g)) {
-    const f = m[1].split(".")[0];
-    if (!f || scope.has(f) || /^(true|false|null|undefined)$/.test(f) || /^\d/.test(f)) continue;
-    if (!fields.includes(f)) fields.push(f);
-  }
-  return fields;
+function extractOutputSchemaFields(schema) {
+  return schema?.properties ? Object.keys(schema.properties) : [];
 }
-
-function hasDynamicSetData(js) {
-  const signals = [
-    [/setData\s*\(\s*(?!\{)[A-Za-z_$]/m, "setData 传入变量（非对象字面量）"],
-    [/setData\s*\(\s*\{[^}]*\.\.\./, "setData 使用了 ...展开"],
-    [/setData\s*\(\s*\{[^}]*['"][A-Za-z_$][\w$]*\[/, "setData 使用了数组下标路径 key"],
-    [/\bbehaviors\s*:\s*\[|\bBehavior\s*\(/, "组件使用 behaviors，可能注入额外 data/属性"],
-    [/\bobservers\s*:\s*\{/, "组件使用 observers 动态派生字段"],
-  ];
-  for (const [re, reason] of signals) if (re.test(js)) return { reason };
-  return null;
-}
-
 const API_IMPL_CANDIDATES = ["apis", "tools/services", "tools"];
 
 const exists = p => stat(p).then(() => true).catch(() => false);
@@ -341,21 +243,6 @@ async function resolveApiFile(skillDir, name) {
   }
   return null;
 }
-
-async function listApiFiles(skillDir) {
-  const out = [];
-  for (const sub of API_IMPL_CANDIDATES) {
-    try {
-      for (const e of await readdir(join(skillDir, sub), { withFileTypes: true })) {
-        if (!e.isFile() || !e.name.endsWith(".js")) continue;
-        if (["util.js", "index.js"].includes(e.name) || e.name.endsWith("Store.js")) continue;
-        out.push({ path: join(skillDir, sub, e.name), subdir: sub, name: e.name.slice(0, -3) });
-      }
-    } catch {}
-  }
-  return out;
-}
-
 async function isSkillRoot(p) {
   return (await exists(join(p, "mcp.json"))) || (await exists(join(p, "index.js")));
 }
@@ -370,20 +257,8 @@ async function findSkillDirs(skillsPath) {
   } catch {}
   return dirs;
 }
-
-async function findComponentDirs(skillPath) {
-  const dirs = [];
-  try {
-    for (const e of await readdir(join(skillPath, "components"), { withFileTypes: true }))
-      if (e.isDirectory()) dirs.push(join(skillPath, "components", e.name));
-  } catch {}
-  return dirs;
-}
-
 async function checkSingleRule(rule, skillsPath, ctx = {}) {
-  const files = rule.componentFile
-    ? await findDeclaredComponentFiles(skillsPath, rule.componentFile)
-    : await glob(rule.targets, skillsPath);
+  const files = await glob(rule.targets, skillsPath);
   const ex = rule.exclude?.length ? new Set(await glob(rule.exclude, skillsPath)) : null;
   const filtered = ex ? files.filter(f => !ex.has(f)) : files;
 
@@ -470,18 +345,13 @@ const CROSS_CHECKERS = {
   V007: checkV007_DefineRegister,
   V008: checkV008_RegisterImpl,
   V009: checkV009_OutputSchema,
-  V010: checkV010_ComponentApi,
-  V011: checkV011_WxmlSetData,
-  V012: checkV012_ComponentFiles,
   V013: checkV013_McpSize,
   V014: checkV014_SkillMdCase,
-  V015: checkV015_ComponentRelatedPage,
   V016: checkV016_SkillDescription,
   V017: checkV017_HandoffPagePath,
   V018: checkV018_HandoffQueryConsistency,
   V019: checkV019_DestructiveMarking,
   V020: checkV020_SizeLimits,
-  V021: checkV021_StaticComponentRuntime,
 };
 
 async function checkCrossFileRule(rule, skillsPath, ctx = {}) {
@@ -585,17 +455,82 @@ async function checkV009_OutputSchema(rule, skillsPath) {
         continue;
       }
       const fileRel = relative(skillsPath, found.path);
-      let retFields, schemaFields;
+      const mcpRel = `${rel}/mcp.json`;
+      let retFields, schemaFields, body;
       try {
-        const body = await readFile(found.path, "utf-8");
+        body = await readFile(found.path, "utf-8");
         retFields = extractStructuredFields(body);
         schemaFields = extractOutputSchemaFields(item.outputSchema);
       } catch {
         out.push(fail(rule, `${rule.name}: ${fileRel} 无法读取`, { file: fileRel, fix: "检查文件权限" }));
         continue;
       }
-      if (!retFields.length) { out.push(pass(rule, `${rule.name}: ${fileRel} - 未识别到显式 structuredContent 字面量，跳过静态对比`, { file: fileRel })); continue; }
-      if (!schemaFields.length) { out.push(pass(rule, `${rule.name}: ${fileRel} - outputSchema 未声明字段，跳过`)); continue; }
+
+      // —— page-link 校验（全 warning，不阻断 build）——
+      // 服务卡片与文本混排链接都依赖 outputSchema 正确性；这些错误真机 execute 看不出来
+      // （isError:false、数据正常），只有平台匹配时才失效，属"静态能拦、运行时不报"。
+      for (const pl of collectPageLinkFields(item.outputSchema)) {
+        const where = `接口 ${name} outputSchema.${pl.path}`;
+
+        // 拼写错误：平台扫不到这个字段，整条 page-link 链路失效
+        if (pl.misspelled) {
+          out.push(fail(rule, `${where} 的 format 写成 '${pl.misspelled}'，必须精确为 "page-link"（平台按字面量匹配，大小写或分隔符写错就扫不到，服务卡片与蓝链都会失效）`, {
+            level: "warning", file: mcpRel,
+            fix: `把 format 改为 "page-link"`,
+          }));
+          continue;
+        }
+
+        if (pl.schema.type !== "string") {
+          out.push(fail(rule, `${where} 标记了 format: "page-link" 但 type 为 ${JSON.stringify(pl.schema.type)}（必须为 "string"，否则平台扫不到）`, {
+            level: "warning", file: mcpRel,
+            fix: `把 ${pl.path} 的 type 改为 "string"`,
+          }));
+        }
+        const linkText = pl.schema["x-link-text-field"];
+        if (typeof linkText !== "string" || !linkText.trim()) {
+          out.push(fail(rule, `${where} 标记了 format: "page-link" 但缺少必填的 x-link-text-field（蓝链里的「描述」字段）`, {
+            level: "warning", file: mcpRel,
+            fix: `补上 "x-link-text-field": "<同级描述字段名>"（必须与路径字段在同一对象上，不能跨层级）`,
+          }));
+        } else {
+          const sibling = pl.siblings?.[linkText];
+          if (!sibling) {
+            const available = pl.siblings ? Object.keys(pl.siblings).join(", ") : "（无同级字段）";
+            out.push(fail(rule, `${where} 的 x-link-text-field 指向 '${linkText}'，但该对象上没有这个同级字段（同级可用：${available}）`, {
+              level: "warning", file: mcpRel,
+              fix: `把 x-link-text-field 改为同对象上实际会返回的 string 字段名；不能跨层级指向`,
+            }));
+          } else if (sibling.type !== undefined && sibling.type !== "string") {
+            out.push(fail(rule, `${where} 的 x-link-text-field 指向 '${linkText}'，但该字段 type 为 ${JSON.stringify(sibling.type)}（应为 "string"）`, {
+              level: "warning", file: mcpRel,
+              fix: `把 '${linkText}' 改为 string 类型字段，或换一个 string 类型的同级字段`,
+            }));
+          }
+        }
+      }
+
+      // —— 返回值与 outputSchema 一致性 ——
+      if (retFields === null) {
+        // 变量引用 / 工厂函数 / 展开运算符：静态无法确定，不再静默 pass
+        out.push(fail(rule, `${rule.name}: ${fileRel} - 接口 '${name}' 的 structuredContent 无法静态确定（变量引用 / 工厂函数 / 展开运算符），跳过字段对比`, {
+          level: "warning", file: fileRel,
+          fix: `服务卡片与文本混排链接依赖 outputSchema 正确性：请在真机 execute 后人工核对 ${name} 的 structuredContent 实际字段与 outputSchema 是否对齐`,
+        }));
+        continue;
+      }
+      if (!retFields.length) {
+        out.push(pass(rule, `${rule.name}: ${fileRel} - 未返回 structuredContent（纯文本接口），跳过静态对比`, { file: fileRel }));
+        continue;
+      }
+      if (!schemaFields.length) {
+        // 官方建议填写 outputSchema；缺失时平台无服务卡片匹配依据
+        out.push(fail(rule, `${rule.name}: ${fileRel} - 接口 '${name}' 返回了 structuredContent（${retFields.join(", ")}）但未声明 outputSchema`, {
+          level: "warning", file: mcpRel,
+          fix: `在 mcp.json 的 ${name} 上补 outputSchema.properties（官方建议填写；平台服务卡片与文本混排链接都依赖它做匹配）`,
+        }));
+        continue;
+      }
       const retSet = new Set(retFields), schemaSet = new Set(schemaFields);
       for (const f of retSet) if (!schemaSet.has(f))
         out.push(fail(rule, `接口 ${name} 返回了 '${f}' 但 outputSchema 未声明`, { file: fileRel, fix: `在 mcp.json 的 ${name} outputSchema 中添加 '${f}'` }));
@@ -608,125 +543,6 @@ async function checkV009_OutputSchema(rule, skillsPath) {
   }
   return out;
 }
-
-async function checkV010_ComponentApi(rule, skillsPath) {
-  const out = [];
-  for (const skillDir of await findSkillDirs(skillsPath)) {
-    const rel = relative(skillsPath, skillDir);
-    const apiFiles = await listApiFiles(skillDir);
-    for (const compDir of await findComponentDirs(skillDir)) {
-      const compName = compDir.split("/").pop();
-      const compRel = `${rel}/components/${compName}`;
-      let compJs;
-      try { compJs = await readFile(join(compDir, "index.js"), "utf-8"); } catch { continue; }
-      const usedFields = extractComponentStructuredFields(compJs);
-      if (!usedFields.length) continue;
-      let apiName = "", apiPath = "";
-      const m = compJs.match(/atomicApi\s*[:=]\s*['"](\w+)['"]/);
-      if (m) {
-        apiName = m[1];
-        const f = await resolveApiFile(skillDir, apiName);
-        if (f) apiPath = f.path;
-      }
-      if (!apiName) {
-        for (const af of apiFiles) {
-          try {
-            const fields = extractStructuredFields(await readFile(af.path, "utf-8"));
-            if (fields.length && usedFields.every(u => fields.includes(u))) { apiName = af.name; apiPath = af.path; break; }
-          } catch {}
-        }
-      }
-      if (!apiName) {
-        out.push(pass(rule, `${rule.name}: ${compRel} - 未确定关联接口（跳过检查）`, { file: `${compRel}/index.js` }));
-        continue;
-      }
-      try {
-        const apiSet = new Set(extractStructuredFields(await readFile(apiPath, "utf-8")));
-        let ok = true;
-        for (const f of usedFields) if (!apiSet.has(f)) {
-          ok = false;
-          out.push(fail(rule, `组件 ${compName} 引用 structuredContent.${f} 但接口 ${apiName} 未返回`,
-            { file: `${compRel}/index.js`, fix: `在 ${apiName} structuredContent 中添加 '${f}'` }));
-        }
-        if (ok) out.push(pass(rule, `${rule.name}: ${compRel} - 与接口 ${apiName} 一致`));
-      } catch {
-        out.push(fail(rule, `${rule.name}: 关联接口 ${apiName} 实现文件无法读取`, { file: relative(skillsPath, apiPath), fix: `检查 ${apiName} 实现文件` }));
-      }
-    }
-  }
-  return out;
-}
-
-async function checkV011_WxmlSetData(rule, skillsPath) {
-  const out = [];
-  const IGNORE = new Set(["item", "index", "wx"]);
-  for (const skillDir of await findSkillDirs(skillsPath)) {
-    const rel = relative(skillsPath, skillDir);
-    for (const compDir of await findComponentDirs(skillDir)) {
-      const compName = compDir.split("/").pop();
-      const compRel = `${rel}/components/${compName}`;
-      let jsText, setFields, propFields, wxmlFields;
-      try {
-        jsText = await readFile(join(compDir, "index.js"), "utf-8");
-        setFields = extractSetDataFields(jsText);
-        propFields = extractPropertiesFields(jsText);
-      } catch { continue; }
-      try { wxmlFields = extractWxmlBindings(await readFile(join(compDir, "index.wxml"), "utf-8")); } catch { continue; }
-      if (!setFields.length && !wxmlFields.length) continue;
-
-      const setSet = new Set(setFields), wxmlSet = new Set(wxmlFields);
-      const dynamic = hasDynamicSetData(jsText); 
-      let hasError = false;
-      for (const f of setSet) if (!IGNORE.has(f) && !wxmlSet.has(f)) {
-        out.push(fail(rule, `组件 ${compName} setData/data 有 '${f}' 但 WXML 未使用 {{${f}}}（可能是仅 JS 内部使用的状态）`,
-          { level: "warning", file: `${compRel}/index.js`, fix: `在 WXML 中使用 {{${f}}}、或移除 '${f}'、或确认其用途仅限 JS` }));
-      }
-      for (const f of wxmlSet) if (!IGNORE.has(f) && !propFields.has(f) && !setSet.has(f)) {
-        const level = dynamic ? "warning" : rule.level;
-        if (!dynamic) hasError = true;
-        const suffix = dynamic ? `（${dynamic.reason}，静态无法完全解析 data 字段，降级提示）` : "";
-        out.push(fail(rule, `组件 ${compName} WXML 使用 {{${f}}} 但 setData/data/properties 均未定义${suffix}`,
-          { level, file: `${compRel}/index.wxml`, fix: `在 data 或 properties 中显式声明 '${f}'，或修正 WXML 绑定` }));
-      }
-      if (!hasError) out.push(pass(rule, `${rule.name}: ${compRel} - WXML 绑定字段均已声明`));
-    }
-  }
-  return out;
-}
-
-async function checkV012_ComponentFiles(rule, skillsPath) {
-  const out = [];
-  const extensions = rule.extensions ?? ["js", "json", "wxml", "wxss"];
-  for (const skillDir of await findSkillDirs(skillsPath)) {
-    const rel = relative(skillsPath, skillDir);
-    let apis;
-    try {
-      apis = parseMcpApis(JSON.parse(await readFile(join(skillDir, "mcp.json"), "utf-8")));
-    } catch (error) {
-      console.warn(`[V012] 无法读取或解析 ${rel}/mcp.json`, error);
-      continue;
-    }
-    for (const item of apis) {
-      const name = typeof item?.name === "string" ? item.name : "(unknown)";
-      const compPath = item?._meta?.ui?.componentPath;
-      if (!compPath) { out.push(pass(rule, `${rule.name}: ${rel} 接口 '${name}' 未声明 componentPath（跳过组件校验）`)); continue; }
-      const componentBase = resolveComponentBase(skillDir, compPath);
-      if (!componentBase) {
-        out.push(fail(rule, `接口 '${name}' componentPath '${compPath}' 必须是相对 skill 目录的组件基路径`, {
-          file: `${rel}/mcp.json`,
-          fix: `改为相对 skill 目录的组件基路径，例如 "components/<name>/index"`,
-        }));
-        continue;
-      }
-      const missing = [];
-      for (const extension of extensions) if (!await exists(`${componentBase}.${extension}`)) missing.push(`${compPath}.${extension}`);
-      if (missing.length) out.push(fail(rule, `接口 '${name}' 组件 '${compPath}' 缺少：${missing.join(", ")}`, { file: `${rel}/mcp.json`, fix: `补齐 ${missing.join(", ")}` }));
-      else out.push(pass(rule, `${rule.name}: ${rel} 接口 '${name}' 组件完整`));
-    }
-  }
-  return out;
-}
-
 async function checkV013_McpSize(rule, skillsPath) {
   const out = [];
   const maxChars = rule.maxChars ?? 24000;
@@ -779,74 +595,6 @@ async function checkV014_SkillMdCase(rule, skillsPath) {
   }
   return out;
 }
-
-async function checkV015_ComponentRelatedPage(rule, skillsPath, ctx = {}) {
-  const out = [];
-  let appPages = null;
-  if (ctx.projectRoot) {
-    try {
-      const appJson = JSON.parse(await readFile(join(ctx.projectRoot, "app.json"), "utf-8"));
-      appPages = collectAppPages(appJson);
-    } catch (e) {
-      console.warn(`[V015] 读取 app.json 失败，跳过页面存在性校验: ${e.message}`);
-    }
-  }
-
-  for (const skillDir of await findSkillDirs(skillsPath)) {
-    const rel = relative(skillsPath, skillDir);
-    const mcpRel = `${rel}/mcp.json`;
-    let mcp;
-    try { mcp = JSON.parse(await readFile(join(skillDir, "mcp.json"), "utf-8")); }
-    catch (e) { console.warn(`[V015] 跳过 ${rel}: mcp.json 读取/解析失败: ${e.message}`); continue; }
-
-    const components = Array.isArray(mcp.components) ? mcp.components : [];
-    const compByPath = new Map(
-      components.filter(c => c && typeof c.path === "string").map(c => [c.path, c])
-    );
-
-    for (const item of parseMcpApis(mcp)) {
-      const name = typeof item?.name === "string" ? item.name : "(unknown)";
-      const cp = item?._meta?.ui?.componentPath;
-      if (!cp) continue; // 未声明组件的接口不适用
-      const fallback = appPages?.[0] ? `/${appPages[0]}` : "</app.json.pages[0]>";
-
-      const comp = compByPath.get(cp);
-      if (!comp) {
-        out.push(fail(rule, `接口 '${name}' 的组件 '${cp}' 未在 mcp.json.components[] 中以严格相等的 path 声明`, {
-          file: mcpRel,
-          fix: `在 mcp.json 顶层 components[] 中追加 { "path": "${cp}", "relatedPage": "${fallback}" }（path 必须与接口 _meta.ui.componentPath 字符串完全一致；relatedPage 必须以 '/' 开头，主包/分包页面均可）`,
-        }));
-        continue;
-      }
-      const rp = typeof comp.relatedPage === "string" ? comp.relatedPage.trim() : "";
-      if (!rp) {
-        out.push(fail(rule, `组件 '${cp}' 在 mcp.json.components[] 中 relatedPage 缺失或为空（卡片右上角"进入小程序"入口为必填项，缺失会在 preview/上传时被平台强校验拦下）`, {
-          file: mcpRel,
-          fix: `为该 components[] 条目补全 relatedPage 字段（必须以 '/' 开头，取自 app.json 主包 pages[] 或分包 root+pages 拼接结果，无对应业务页面时填首页 '${fallback}'）`,
-        }));
-        continue;
-      }
-      if (!rp.startsWith("/")) {
-        out.push(fail(rule, `组件 '${cp}' relatedPage='${rp}' 必须以 '/' 开头`, {
-          file: mcpRel,
-          fix: `将 relatedPage 改为 '/${rp.replace(/^\/+/, "")}'（强制以 '/' 开头）`,
-        }));
-        continue;
-      }
-      const rpPath = rp.replace(/^\/+/, "").split("?")[0];
-      if (appPages && !appPages.includes(rpPath)) {
-        out.push(fail(rule, `组件 '${cp}' relatedPage='${rp}' 不在项目 app.json 的主包 pages[] 与分包 root+pages 拼接结果中`, {
-          file: mcpRel,
-          fix: `改为 app.json 主包 pages[] 或分包（subPackages/subpackages）root+pages 拼接结果中真实存在的页面（带前导 '/'，无业务对应时填首页 '${fallback}'）`,
-        }));
-        continue;
-      }
-      out.push(pass(rule, `${rule.name}: ${rel} 接口 '${name}' relatedPage='${rp}'`));
-    }
-  }
-  return out;
-}
-
 async function checkV016_SkillDescription(rule, _skillsPath, ctx = {}) {
   const out = [];
   if (!ctx.projectRoot) return out;
@@ -920,12 +668,16 @@ async function checkV017_HandoffPagePath(rule, skillsPath, ctx = {}) {
         continue;
       }
       // 声明了 pagePath 表示"停下等用户确认后进接力页"，实现应返回 handoff 承接 query/payload
+      // 注意：必须去掉注释再找，否则接口文档里提到 handoff 就会让本检查永远通过
       let handoffWarned = false;
       const found = await resolveApiFile(skillDir, name);
       if (found) {
         try {
           const body = await readFile(found.path, "utf-8");
-          if (!/\bhandoff\b/.test(body)) {
+          const code = body
+            .replace(/\/\*[\s\S]*?\*\//g, (m) => " ".repeat(m.length))
+            .replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
+          if (!/(?:^|[{,\s])["']?handoff["']?\s*:/.test(code)) {
             handoffWarned = true;
             out.push(fail(rule, `接口 '${name}' 声明了 pagePath 但实现未返回 handoff（用户点卡片进接力页时缺少 query/payload 传递）`, {
               level: "warning",
@@ -958,8 +710,8 @@ async function checkV018_HandoffQueryConsistency(rule, skillsPath, ctx = {}) {
       if (!found) continue;
       let apiBody;
       try { apiBody = await readFile(found.path, "utf-8"); } catch (e) { console.warn(`[V018] 跳过 ${rel} 接口 '${name}': 实现文件读取失败: ${e.message}`); continue; }
-      const queryKeys = extractHandoffQueryKeys(apiBody);
-      if (queryKeys.length === 0) continue;
+      const handoffs = extractAllHandoffQueryKeys(apiBody);
+      if (handoffs.length === 0) continue;
 
       const ppStr = typeof pp === "string" ? pp.trim() : "";
       if (!ppStr.startsWith("/")) continue;
@@ -970,18 +722,27 @@ async function checkV018_HandoffQueryConsistency(rule, skillsPath, ctx = {}) {
       }
       let pageJs;
       try { pageJs = await readFile(pageJsPath, "utf-8"); } catch (e) { console.warn(`[V018] 跳过 ${rel} 接口 '${name}': 接力页 JS 读取失败: ${e.message}`); continue; }
-      const missing = queryKeys.filter(key => {
-        const dotRe = new RegExp(`\\.${key}\\b`);
-        const bracketRe = new RegExp(`\\[\\s*['"]${key}['"]\\s*\\]`);
-        return !dotRe.test(pageJs) && !bracketRe.test(pageJs);
-      });
+
+      // 逐个 handoff 分支检查（接口常有多个返回分支，各带自己的 handoff）
+      const allKeys = [];
+      const missing = [];
+      for (const h of handoffs) {
+        for (const key of h.keys) {
+          if (!allKeys.includes(key)) allKeys.push(key);
+          const dotRe = new RegExp(`\\.${key}\\b`);
+          const bracketRe = new RegExp(`\\[\\s*['"]${key}['"]\\s*\\]`);
+          if (!dotRe.test(pageJs) && !bracketRe.test(pageJs)) {
+            missing.push(`${key}（apis/${name}.js:${h.line}）`);
+          }
+        }
+      }
 
       if (missing.length === 0) {
-        out.push(pass(rule, `${rule.name}: ${rel} 接口 '${name}' handoff.query [${queryKeys.join(", ")}] 在接力页中均被引用`));
+        out.push(pass(rule, `${rule.name}: ${rel} 接口 '${name}' ${handoffs.length} 个 handoff.query [${allKeys.join(", ")}] 在接力页中均被引用`));
       } else {
-        out.push(fail(rule, `接口 '${name}' handoff.query 传了 [${queryKeys.join(", ")}]，但接力页 '${ppStr}' 中未引用 [${missing.join(", ")}]——参数名不匹配或页面忽略了该参数，用户点卡片进接力页时 handoff 意图丢失`, {
+        out.push(fail(rule, `接口 '${name}' handoff.query 传了 [${allKeys.join(", ")}]，但接力页 '${ppStr}' 中未引用 [${missing.join(", ")}]——参数名不匹配或页面忽略了该参数，用户点卡片进接力页时 handoff 意图丢失`, {
           file: relative(skillsPath, found.path),
-          fix: `读接力页 ${ppStr}.js 的 onLoad 确认其读取的参数名，将 apis/${name}.js 中 handoff.query 的参数名改为页面实际读取的名称；或确认页面无需该参数时改为 handoff: { query: '' }`,
+          fix: `读接力页 ${ppStr}.js 的 onLoad 确认其读取的参数名，将 apis/${name}.js 中对应 handoff.query 的参数名改为页面实际读取的名称；或确认页面无需该参数时改为 handoff: { query: '' }`,
         }));
       }
     }
@@ -1119,142 +880,70 @@ async function checkV020_SizeLimits(rule, _skillsPath, ctx = {}) {
 
   return out;
 }
+/**
+ * 提取 handoff.query 的参数名。
+ *
+ * 只认**返回值里的 handoff 属性**（`handoff: {` / `handoff : {` / `"handoff": {`），
+ * 不认注释里出现的 "handoff" 字样——接口文档注释里几乎必然提到 handoff，
+ * 用 `search(/\bhandoff\b/)` 取首个出现位置会命中注释，随后 indexOf('{')
+ * 抓到的是函数签名的 `params = {}`，解析出空 handoff，导致本规则完全失效。
+ *
+ * 同样排除字符串字面量内的 handoff（如 console.log('handoff: {...}')）。
+ */
+/**
+ * 提取接口实现里**所有** handoff.query 的参数名。
+ *
+ * 一个接口常有多个返回分支（空结果 / 正常结果 / 异常降级），每个分支都可能带自己的 handoff。
+ * 只取第一个会漏检其余分支——参数名不匹配时用户点卡片进接力页，handoff 意图照样丢失。
+ *
+ * 只认**返回值里的 handoff 属性**（`handoff: {` / `"handoff": {`），不认注释里出现的
+ * "handoff" 字样：接口文档注释里几乎必然提到 handoff，取首个出现位置会命中注释，
+ * 随后 indexOf('{') 抓到的是函数签名的 `params = {}`，解析出空 handoff 导致规则完全失效。
+ *
+ * 返回 [{ keys: string[], line }]，按出现顺序。
+ */
+function extractAllHandoffQueryKeys(js) {
+  const results = [];
+  // 去掉注释，避免文档性说明里的 "handoff" 字样干扰
+  // （不能剥除字符串/模板字符串——handoff.query 的值本身就是模板字符串
+  //   `orderNo=${...}&payAmount=${...}`，剥掉内容后只剩空反引号，query 就取不到了）
+  const code = js
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => " ".repeat(m.length))
+    .replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
 
-async function collectComponentModuleFiles(entryPath, skillDir) {
-  const skillRoot = resolve(skillDir);
-  const modules = new Map();
-
-  const resolveLocalModule = async (importerPath, spec) => {
-    const raw = resolve(dirname(importerPath), spec);
-    const candidates = raw.endsWith(".js") ? [raw] : [raw, `${raw}.js`, join(raw, "index.js")];
-    for (const candidate of candidates) if (await exists(candidate)) return candidate;
-    return null;
-  };
-
-  const visit = async (filePath) => {
-    const absPath = resolve(filePath);
-    if (modules.has(absPath)) return;
-    let body;
-    try {
-      body = await readFile(absPath, "utf-8");
-    } catch (error) {
-      console.warn(`[V021] 无法读取组件依赖 ${absPath}`, error);
-      return;
+  const handoffRe = /(?:^|[{,\s])["']?handoff["']?\s*:\s*\{/g;
+  for (const m of code.matchAll(handoffRe)) {
+    const braceIdx = code.indexOf("{", m.index + m[0].length - 1);
+    if (braceIdx === -1) continue;
+    const closeIdx = findMatchingBracket(code, braceIdx);
+    if (closeIdx === -1) continue;
+    const body = code.slice(braceIdx + 1, closeIdx);
+    const qIdx = body.search(/\bquery\b\s*:/);
+    if (qIdx === -1) continue;
+    const strMatch = body.slice(qIdx).match(/['"`]([^'"`]+)['"`]/);
+    if (!strMatch) continue;
+    const queryString = strMatch[1].trim();
+    if (!queryString) continue;
+    const keySet = new Set();
+    for (const pair of queryString.split("&")) {
+      const eqIdx = pair.indexOf("=");
+      const key = eqIdx === -1 ? pair.trim() : pair.slice(0, eqIdx).trim();
+      if (key) keySet.add(key);
     }
-    modules.set(absPath, body);
-    const specs = new Set([
-      ...[...body.matchAll(/\brequire\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g)].map(match => match[1]),
-      ...[...body.matchAll(/\bfrom\s*['"](\.[^'"]+)['"]/g)].map(match => match[1]),
-    ]);
-    for (const spec of specs) {
-      if (/\.(?:json|wxml|wxss)$/i.test(spec)) continue;
-      const modulePath = await resolveLocalModule(absPath, spec);
-      if (!modulePath) {
-        console.warn(`[V021] 无法解析组件依赖 '${spec}'（来自 ${absPath}）`, new Error(`未找到 ${spec} 对应的 JavaScript 文件`));
-        continue;
-      }
-      if (!(modulePath === skillRoot || modulePath.startsWith(skillRoot + sep))) {
-        console.warn(`[V021] 组件依赖超出 skill 目录 '${spec}'（来自 ${absPath}）`, new Error(`解析结果为 ${modulePath}`));
-        continue;
-      }
-      await visit(modulePath);
-    }
-  };
-
-  await visit(entryPath);
-  return modules;
-}
-
-async function checkV021_StaticComponentRuntime(rule, skillsPath) {
-  const out = [];
-  const dynamicOnly = [
-    { regex: /\bwx\s*\.\s*login\s*\(/, what: "wx.login" },
-    { regex: /\bwx\s*\.\s*checkSession\s*\(/, what: "wx.checkSession" },
-    { regex: /\bwx\s*\.\s*request\s*\(/, what: "wx.request" },
-    { regex: /(?<![.\w])setTimeout\s*\(/, what: "setTimeout" },
-    { regex: /(?<![.\w])setInterval\s*\(/, what: "setInterval" },
-  ];
-  const cloud = { regex: /\bwx\s*\.\s*cloud\b/, what: "wx.cloud.*" };
-
-  for (const skillDir of await findSkillDirs(skillsPath)) {
-    const rel = relative(skillsPath, skillDir);
-    let mcp;
-    try {
-      mcp = JSON.parse(await readFile(join(skillDir, "mcp.json"), "utf-8"));
-    } catch (error) {
-      console.warn(`[V021] 无法读取或解析 ${rel}/mcp.json`, error);
-      continue;
-    }
-
-    const components = Array.isArray(mcp.components) ? mcp.components : [];
-    const dynamicPaths = new Set(
-      components
-        .filter(c => c && typeof c.path === "string" && c.permissions && c.permissions["scope.dynamic"])
-        .map(c => c.path)
-    );
-
-    for (const item of parseMcpApis(mcp)) {
-      const cp = item?._meta?.ui?.componentPath;
-      if (!cp) continue;
-      const componentBase = resolveComponentBase(skillDir, cp);
-      if (!componentBase) continue;
-      const modules = await collectComponentModuleFiles(`${componentBase}.js`, skillDir);
-      if (modules.size === 0) continue;
-
-      const cloudFiles = [...modules]
-        .filter(([, body]) => cloud.regex.test(body))
-        .map(([filePath]) => relative(skillsPath, filePath));
-      const dynamicHits = dynamicOnly
-        .filter(f => [...modules.values()].some(body => f.regex.test(body)))
-        .map(f => f.what);
-      const file = relative(skillsPath, `${componentBase}.js`);
-
-      if (cloudFiles.length) {
-        out.push(fail(rule, `组件 '${cp}' 使用了 ${cloud.what}，原子组件环境不支持云开发`, {
-          file: cloudFiles[0],
-          fix: "将云开发调用移到原子接口；组件及其依赖模块只接收 NotificationType.Result 下发的数据",
-        }));
-      }
-      if (dynamicPaths.has(cp)) {
-        if (!cloudFiles.length) out.push(pass(rule, `${rule.name}: ${rel} 组件 '${cp}' 已声明 scope.dynamic`));
-        continue;
-      }
-      if (dynamicHits.length) {
-        out.push(fail(rule, `组件 '${cp}' 使用了 ${dynamicHits.join(" / ")}，但未声明 scope.dynamic`, {
-          file,
-          fix: `去掉这些调用（数据由原子接口经 NotificationType.Result 下发）；确有实时需求时在 mcp.json 的 components[] 该条目加 "permissions": { "scope.dynamic": { "desc": "<使用场景>" } }（需单独审核）`,
-        }));
-      } else if (!cloudFiles.length) {
-        out.push(pass(rule, `${rule.name}: ${rel} 组件 '${cp}' 无动态能力调用`));
-      }
+    if (keySet.size) {
+      results.push({
+        keys: [...keySet],
+        line: code.slice(0, m.index).split("\n").length,
+      });
     }
   }
-  return out;
+  return results;
 }
 
+/** 兼容旧调用点：取第一个 handoff 的参数名（扁平数组） */
 function extractHandoffQueryKeys(js) {
-  const keys = [];
-  const idx = js.search(/\bhandoff\b/);
-  if (idx === -1) return keys;
-  const braceIdx = js.indexOf("{", idx);
-  if (braceIdx === -1) return keys;
-  const closeIdx = findMatchingBracket(js, braceIdx);
-  if (closeIdx === -1) return keys;
-  const handoffBody = js.slice(braceIdx + 1, closeIdx);
-  const qIdx = handoffBody.search(/\bquery\b\s*:/);
-  if (qIdx === -1) return keys;
-  const afterQuery = handoffBody.slice(qIdx);
-  const strMatch = afterQuery.match(/['"`]([^'"`]+)['"`]/);
-  if (!strMatch) return keys;
-  const queryString = strMatch[1].trim();
-  if (!queryString) return keys;
-  const keySet = new Set();
-  for (const pair of queryString.split("&")) {
-    const eqIdx = pair.indexOf("=");
-    const key = eqIdx === -1 ? pair.trim() : pair.slice(0, eqIdx).trim();
-    if (key) keySet.add(key);
-  }
-  return [...keySet];
+  const all = extractAllHandoffQueryKeys(js);
+  return all.length ? all[0].keys : [];
 }
 
 function collectAppPages(appJson) {
@@ -1486,7 +1175,7 @@ async function discoverSkillDirsFromProject(projectRoot) {
   return [...new Set(dirs)];
 }
 
-async function validate(projectPath, opts = {}) {
+export async function validate(projectPath, opts = {}) {
   const projectRoot = resolve(projectPath);
   if (!await exists(join(projectRoot, "project.config.json"))) {
     throw new Error(`${projectRoot} 下未找到 project.config.json，请传入小程序项目根目录`);
@@ -1660,37 +1349,42 @@ function printSummary(report, outputPath) {
   }
 }
 
-const argv = process.argv.slice(2);
-const cli = { output: null, rules: null, cliPath: null, buildTimeout: null, projectPath: null };
-for (let i = 0; i < argv.length; i++) {
-  const a = argv[i], next = argv[i + 1];
-  if (a === "--output" && next) cli.output = argv[++i];
-  else if (a === "--rules" && next) cli.rules = argv[++i];
-  else if (a === "--cli-path" && next) cli.cliPath = argv[++i];
-  else if (a === "--build-timeout" && next) cli.buildTimeout = Number(argv[++i]);
-  else if (!a.startsWith("--")) cli.projectPath = a;
-}
-if (!cli.projectPath) {
-  console.error("usage: node validate.mjs <miniprogram-project-path> [--output <path>] [--rules <path>] [--cli-path <path>] [--build-timeout <ms>]");
-  console.error("说明：<miniprogram-project-path> 指小程序项目根目录（含 project.config.json + app.json）；脚本自动从 app.json 的 agent.skills[].path 发现 skill 分包并只在分包范围内做静态校验，静态 0 error 后自动调用 cli preview 做编译校验。");
-  process.exit(2);
-}
+// ---- CLI 入口（仅在直接执行本文件时运行；被 import 时只导出 BUILTIN_RULES / validate）----
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
-const defaultOutput = join(resolve(cli.projectPath), "cli-agent-run", "validate-report.json");
+if (isMain) {
+  const argv = process.argv.slice(2);
+  const cli = { output: null, rules: null, cliPath: null, buildTimeout: null, projectPath: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i], next = argv[i + 1];
+    if (a === "--output" && next) cli.output = argv[++i];
+    else if (a === "--rules" && next) cli.rules = argv[++i];
+    else if (a === "--cli-path" && next) cli.cliPath = argv[++i];
+    else if (a === "--build-timeout" && next) cli.buildTimeout = Number(argv[++i]);
+    else if (!a.startsWith("--")) cli.projectPath = a;
+  }
+  if (!cli.projectPath) {
+    console.error("usage: node validate.mjs <miniprogram-project-path> [--output <path>] [--rules <path>] [--cli-path <path>] [--build-timeout <ms>]");
+    console.error("说明：<miniprogram-project-path> 指小程序项目根目录（含 project.config.json + app.json）；脚本自动从 app.json 的 agent.skills[].path 发现 skill 分包并只在分包范围内做静态校验，静态 0 error 后自动调用 cli preview 做编译校验。");
+    process.exit(2);
+  }
 
-try {
-  const report = await validate(cli.projectPath, {
-    rules: cli.rules,
-    cliPath: cli.cliPath,
-    buildTimeoutMs: cli.buildTimeout,
-  });
-  const out = resolve(cli.output || defaultOutput);
-  await mkdir(dirname(out), { recursive: true });
-  await writeFile(out, JSON.stringify(report, null, 2), "utf-8");
-  printSummary(report, out);
-  const buildFail = report.build && report.build.ran && !report.build.success;
-  process.exit(report.summary.errors > 0 || buildFail ? 1 : 0);
-} catch (err) {
-  console.error("validate error:", err.message);
-  process.exit(2);
+  const defaultOutput = join(resolve(cli.projectPath), "cli-agent-run", "validate-report.json");
+
+  try {
+    const report = await validate(cli.projectPath, {
+      rules: cli.rules,
+      cliPath: cli.cliPath,
+      buildTimeoutMs: cli.buildTimeout,
+    });
+    const out = resolve(cli.output || defaultOutput);
+    await mkdir(dirname(out), { recursive: true });
+    await writeFile(out, JSON.stringify(report, null, 2), "utf-8");
+    printSummary(report, out);
+    const buildFail = report.build && report.build.ran && !report.build.success;
+    process.exit(report.summary.errors > 0 || buildFail ? 1 : 0);
+  } catch (err) {
+    console.error("validate error:", err.message);
+    process.exit(2);
+  }
 }

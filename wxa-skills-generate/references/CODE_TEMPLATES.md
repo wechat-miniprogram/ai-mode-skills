@@ -6,7 +6,7 @@
 >
 > ⚠️ **目录分层原则**：工具函数统一放在 `utils/` 目录下，与 `apis/` **同级**；`apis/` 目录只存放**在 `mcp.json` 中注册的原子接口**，不要混入工具函数，以保持接口与工具层的清晰边界。
 >
-> ⚠️ **日志必写原则**：原子接口和原子组件在关键节点（入口/入参/请求前后/出口/catch；组件的 created/setData/attached）打 `[ai-mode]` 前缀的 `console.info` 日志，这是真机验证失败时唯一的排查依据。
+> ⚠️ **日志必写原则**：原子接口在关键节点（入口/入参/请求前后/出口/catch）打 `[ai-mode]` 前缀的 `console.info` 日志，这是真机验证失败时唯一的排查依据。
 
 ## 目录
 
@@ -18,8 +18,20 @@
   - [1.5 按需：JSAPI 封装](#15-按需jsapi-封装仅白名单内)
   - [1.6 按需：接口间数据传递](#16-按需接口间数据传递)
 - [二、原子接口模板](#二原子接口模板)
+  - [2.0.1 `content` 写法（事实 + 动作两段式）](#201-content-写法事实--动作两段式)
+  - [2.0.2 失败 / 空结果的 `content`（三段式）](#202-失败--空结果的-content三段式)
+  - [2.0.3 `isError` 语义](#203-iserror-语义)
+  - [2.1 按需：`apiCalls` 显式指定下一步接口](#21-按需apicalls-显式指定下一步接口)
+  - [2.2 按需：隐私授权卡片](#22-按需隐私授权卡片)
+  - [2.3 按需：用户 query 透传](#23-按需用户-query-透传_meta-contextquery)
 - [三、index.js 注册模板](#三indexjs-注册模板)
+  - [3.1 基础模式（无中间件）](#31-基础模式无中间件)
+  - [3.2 中间件模式](#32-中间件模式推荐用于需要统一登录态--上报--错误监听的场景)
+  - [3.3 按需：最终回复事件](#33-按需最终回复事件skill-onagentreply)
 - [四、mcp.json 模板](#四mcpjson-模板)
+  - [服务卡片（平台自动生成，无需声明）](#服务卡片平台自动生成无需声明)
+  - [文本混排链接（`format: "page-link"`，按需）](#文本混排链接format-page-link按需)
+  - [handoff 接力页](#handoff-接力页进小程序的主要方式见-skillmd-d6)
 - [五、SKILL.md 模板](#五skillmd-模板)
 - [六、app.json + project.config.json 配置](#六appjson--projectconfigjson-配置)
 
@@ -118,7 +130,7 @@ function request(options) {
 
 ### 1.5 按需：接口侧 JSAPI 封装（仅接口侧白名单内）
 
-按实际接口自行封装，参考主包实现。常见接口侧示例：`wx.getLocation` / `wx.getFuzzyLocation` / `wx.login` / `wx.checkSession` / `wx.authorize` / `wx.getPhoneNumber` / `wx.getRealtimePhoneNumber` / `wx.startFacialRecognitionVerify` / `wx.requestSubscribeMessage` / `wx.cloud.database`。支付、选择器、媒体采集和扫码等组件侧能力按 `references/JSAPI_WHITELIST.md §2` 生成。不要模板化复制——形式由主包实现决定。
+按实际接口自行封装，参考主包实现。常见接口侧示例：`wx.getLocation` / `wx.getFuzzyLocation` / `wx.login` / `wx.checkSession` / `wx.authorize` / `wx.getPhoneNumber` / `wx.getRealtimePhoneNumber` / `wx.startFacialRecognitionVerify` / `wx.requestSubscribeMessage` / `wx.cloud.database`。支付、选择器、媒体采集和扫码等**接口侧不可用**能力按 `references/JSAPI_WHITELIST.md §2` 移交接力页实现。不要模板化复制——形式由主包实现决定。
 
 ### 1.6 按需：接口间数据传递
 
@@ -172,6 +184,58 @@ module.exports = {apiName}
 > - 只校验真正影响业务的必填参数，不要过度防御。
 > - 有需要传递数据给下游的，先考虑 `outputSchema` + 小程序 AI 传参；确实需要 storage 传递时再用。
 
+#### 2.0.1 `content` 写法（事实 + 动作两段式）
+
+`content` 是权重最高的信息源（★★★★★），直接面向小程序 AI，承载**本次调用结果 + 下一步动作**。
+
+**必须先陈述客观事实，再给出动作**。只有动作没有事实时，模型会把"展示卡片"理解为"准备调下一步接口"而跳过等待用户确认。
+
+```javascript
+// ❌ 反例：仅给动作，缺少事实
+content: [{ type: 'text', text: '接下来请务必为用户展示订单确认卡片。' }]
+
+// ✅ 推荐：事实 + 动作
+content: [{ type: 'text', text: '已根据所选规格生成订单。请展示订单确认卡片，并用一句话引导用户核对后下单。' }]
+```
+
+**三条硬规则**：
+
+1. **`content` 与 `structuredContent` 不重复**：`structuredContent` 承载结构化数据（也是平台服务卡片的渲染数据源），`content` 承载结果说明与决策约束。同一份数据不要在两处各写一遍。
+2. **不在 `content` 里写接口功能描述**：功能描述属于 `mcp.json` 的 `description`；`content` 只写"本次调用结果与下一步动作"。写错位置会让模型在选接口时读不到、在调用后读到冗余信息。
+3. **不在 `content` 里手写 Markdown 超链接**：页面入口用 `outputSchema` 的 `format: "page-link"`（见第四节），或用 `handoff`。
+
+#### 2.0.2 失败 / 空结果的 `content`（三段式）
+
+失败或空结果分支的 `content` 必须同时包含三件事，**缺一不可**：
+
+1. **陈述具体事实**：把原因写清楚（不是笼统的"出错了"）
+2. **给出下一步出口**：接下来应该做什么
+3. **指出不应做的动作**：如禁止再重复调用本接口——**该条须与第 2 条配对出现**，不要只写禁令不给出口
+
+```javascript
+// ✅ 空结果示例
+content: [{
+  type: 'text',
+  text: '未在饮品库中匹配到名为「圣诞限定款」的饮品，已附带「本店热销饮品」兜底数据。' +
+        '请先告诉用户"未找到「圣诞限定款」"，并引导用户在以下本店热销饮品中挑选。' +
+        '不要再以相同关键词重复调用本接口。',
+}]
+```
+
+#### 2.0.3 `isError` 语义
+
+`isError` / `structuredContent` / `content` 三个字段会作为 LLM 上下文。**`isError: true` 时 `structuredContent` 将被忽略**（包括不抽取 `page-link` 文本混排链接），`content` 常用于异常流程的引导。
+
+| 情况 | `isError` | 说明 |
+|------|-----------|------|
+| 下游服务失败：超时、5xx、限流 | `true` | `content` 最好写明多久后可以重试 |
+| 参数值不合法：格式错误、超出范围、ID 不存在 | `true` | |
+| 业务规则拒绝：没有权限、余额不足、状态不允许 | `true` | |
+| 部分失败：批量操作中有几项失败 | `true` | `content` 写清楚哪些成功、哪些失败 |
+| **查询正常执行，只是结果为空**（搜索没命中） | **`false`** | **不算错误**，返回正常结果并写明"0 条" |
+
+> ⚠️ 把"查询无结果"标成 `isError: true` 是常见错误——模型会当成故障并反复重试或致歉，而非引导用户换关键词。
+
 ### 2.1 按需：`apiCalls` 显式指定下一步接口
 
 源业务流程本来就固定衔接（如"未登录 → 先登录"）时，在返回值顶层加 `apiCalls`，省掉模型推理这一跳。`name` 必须是当前 skill `mcp.json.apis[]` 里已声明的接口，`arguments` 与其 `inputSchema` 对齐。开放式场景不要用，交给模型判断。
@@ -217,6 +281,80 @@ async function loginByPhone() {
 > 数组顺序即协议展示顺序；`path` 为协议详情页路径（可带 query / hash），在小微中以半屏形式打开。
 >
 > **注意时机**：用户没有触发需要该权限的功能时，不得提前申请授权或收集个人信息。优先让用户先看到内容，真正要操作时再要授权。
+
+### 2.3 按需：用户 query 透传（`_meta.context.query`）
+
+> 需基础库 **3.17.5 及以上**。
+
+原子接口需要把**本轮用户原文**传给下游服务（AI 问答、AI 生成、搜索原文透传、反馈归类等）时，声明 `_meta.context.query`，由平台直接提供，**无需模型复述**。
+
+**① `mcp.json` 声明**（`context` 与 `ui` 同属 `_meta`，可同时配置）：
+
+```json
+{
+  "name": "submitFeedback",
+  "description": "处理用户反馈，按问题、建议或其他类型分类。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "category": {
+        "type": "string",
+        "enum": ["bug", "suggestion", "other"],
+        "description": "反馈分类：bug 为问题，suggestion 为建议，other 为其他"
+      }
+    },
+    "required": ["category"]
+  },
+  "_meta": {
+    "context": {
+      "query": { "desc": "本轮反馈原文，用于核对反馈内容和排查原文透传问题" }
+    }
+  }
+}
+```
+
+**② 接口函数读取**（**第二个参数**接收平台注入的只读上下文；模型生成的业务参数走第一个参数）：
+
+```javascript
+// apis/submitFeedback.js
+async function submitFeedback({ category } = {}, context = {}) {
+  const query = context.query || ''
+  console.info('[ai-mode] submitFeedback 入口, category=', category, 'query=', query)
+
+  return {
+    isError: false,
+    content: [{ type: 'text', text: '已输出反馈分类与本轮用户 query' }],
+    structuredContent: { category },
+  }
+}
+
+module.exports = submitFeedback
+```
+
+**两条参数来源要分清**（以用户说"支付成功后，订单页一直转圈。"为例）：
+
+| 接收到的数据 | 来源 |
+|---|---|
+| `args.category = "bug"` | 模型根据用户需求判断 |
+| `context.query = "支付成功后，订单页一直转圈。"` | 平台原样透传本轮用户原文 |
+
+**硬规则**：
+
+| 规则 | 说明 |
+|------|------|
+| 默认参数兜底 | 函数签名用 `context = {}`，防止未注入时读取报错 |
+| 读取时兜底 | 用 `const query = context.query \|\| ''`，未获取到时回退空字符串 |
+| 禁止修改 | `context` 是平台注入的只读上下文，不得写回或修改 |
+| 声明即使用 | 确有原文用途才声明，声明后必须按 `desc` 的用途使用；未声明的接口不要依赖该字段 |
+| `desc` 写明用途 | 用一句话说明本轮 query 的用途与有效范围，避免只写"用户输入"，并贴合当前接口语义 |
+
+**未声明时**保持常规单参数签名 `async function fn(args = {})`，不要在函数中依赖 `context.query`。
+
+**`context.query` 只含本轮 query，不含历史对话**。例如本轮说"换成杭州的"，`context.query` 仅为这句话；结合上轮需求补全的搜索条件仍应通过 `inputSchema` 声明。需要跨轮次数据时由业务方自行存取或显式传参。
+
+**迁移提示**：仅用于复述本轮 query 的入参，应从 `inputSchema` 中移除，改为读 `context.query`，同时删除 `description` 里"需传入复述 query"等旧表述，避免残留描述误导模型继续生成多余入参。**需要结合上下文补全的业务参数仍应保留在 `inputSchema` 中**，不能直接用本轮 query 替代。
+
+> 仅在确有本轮原文用途的合理场景使用。若只是为了统计用户需求，用 We 分析的相应模块，不必通过此方式获取原文。
 
 ---
 
@@ -274,6 +412,70 @@ skill.registerAPI('apiName2', apiName2)
 > - `use` 注册的是公共逻辑函数，`registerAPI` 注册的是原子接口，两者职责不同：用了 `createSkill` 也必须 `registerAPI` 每个接口，否则接口注册不上。
 > - 禁止使用 skill.use(require('./apis/...js')); **use 方法不能用来注册接口**
 > - 中间件与「各接口内 `ensureLogin()`」**二选一，不要混用**。
+> - 中间件须**幂等、无副作用**（每次接口调用前后均执行）；整个中间件链与原子接口**共享同一超时上限**（当前 300s），中间件内不应引入长耗时逻辑。
+
+### 3.3 按需：最终回复事件（`skill.onAgentReply`）
+
+> 需基础库 **3.18.1 及以上**。仅在需要获取模型最终回复做业务效果分析、日志记录或问题排查时才接入。
+
+当小程序需要获取模型的最终回复及本轮原子接口调用信息时，声明 `agentReply` 事件并通过 `skill.onAgentReply` 接收。**无需额外调用原子接口采集**。
+
+**① `app.json` 声明事件**：
+
+```json
+{
+  "agent": {
+    "events": {
+      "agentReply": {
+        "desc": "接收每轮最终回复及中间接口调用链，用于业务效果分析和问题排查"
+      }
+    }
+  }
+}
+```
+
+**② 在 `index.js` 注册监听**：
+
+```javascript
+const skill = wx.modelContext.createSkill('skills/drink-skill')
+
+skill.onAgentReply(params => {
+  console.info('[ai-mode] agentReply echo:', JSON.stringify(params))
+})
+```
+
+**多分包接入**：采用多分包结构时，需在**每个分包对应 SKILL 的 `index.js` 中分别**用该 SKILL 的实例注册监听。**仅在其中一个分包注册不能覆盖其他分包**。
+
+**③ 事件参数**：
+
+```json
+{
+  "appId": "wx001",
+  "sessionId": "session_example_001",
+  "startTime": 1776902400000,
+  "query": "查询北京未来3天的天气",
+  "reply": "北京未来3天天气预报：4月23日晴，4月24日多云，4月25日小雨。",
+  "apiCallList": [
+    { "methodName": "getWeather", "methodArgs": { "location": "北京", "days": 3 } }
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `appId` | string | 当前开发者的小程序 AppID |
+| `sessionId` | string | 会话标识，用于关联同一会话中的记录 |
+| `startTime` | number | 本轮开始时间，Unix 毫秒时间戳 |
+| `query` | string | 本轮用户 query |
+| `reply` | string | 模型本轮的最终回复文本 |
+| `apiCallList` | object[] | 本轮原子接口调用列表，含 `methodName`（接口名）与 `methodArgs`（调用参数） |
+
+**触发时机与边界**：
+
+- 用户一轮问答中，**模型最终回复完成后**触发
+- 可通过 `sessionId` 关联同一会话的事件并记录各 `startTime`。**`sessionId` 是会话标识，不能单独作为一轮问答的唯一标识**；本节只有事件监听，不涉及按会话 ID 主动查询记录的接口
+- **数据范围仅限当前小程序**，不提供其他小程序的调用明细
+- `apiCallList` 只含 `methodName` 与 `methodArgs`，**不含返回值、执行耗时或错误状态**——不应视为完整的接口执行日志
 
 ---
 
@@ -305,7 +507,14 @@ skill.registerAPI('apiName2', apiName2)
 
 > `outputSchema` **建议填写**：接口返回有明确字段结构的 `structuredContent`，或使用 `format: "page-link"` 时应声明；只返回文本且不需要结构化契约时可省略。声明后须与实际 `structuredContent` 一致。
 
-**多模态入参（接收用户上传图片）**：当接口需要图片时，对应字段类型为 `string` 并加 `"format": "image"`，运行时填本地图片路径；小程序 AI 输入框据此识别为多模态字段并引导用户上传。
+**`_meta` 两个可选子字段**（可同时配置）：
+
+| 子字段 | 用途 | 详见 |
+|--------|------|------|
+| `ui.pagePath` | 页面接力：用户点卡片后进入的接力业务页（不含 query） | 下方 "handoff 接力页" |
+| `context.query` | 用户 query 透传：平台直接提供本轮用户原文，无需模型复述 | §2.3 |
+
+**多模态入参（接收用户上传图片）**：当接口需要图片时，对应字段类型为 `string` 并加 `"format": "image"`，运行时填本地图片路径；小程序 AI 输入框据此识别为多模态字段并引导用户上传。文件用 `"format": "file"`。
 
 ```json
 {
@@ -322,27 +531,29 @@ skill.registerAPI('apiName2', apiName2)
 }
 ```
 
-> `components[]` 仅生成原子组件时才有（规则见 `SKILL.md` D.3）；`components[].path` 必须与对应接口的 `_meta.ui.componentPath` 字符串完全相等，同基路径 `.js` / `.json` / `.wxml` / `.wxss` 文件齐全。**`relatedPage` 为必填**（卡片右上角"进入小程序"入口，缺失会被平台强校验拦下）；`permissions["scope.dynamic"]`（实时动态能力）与 `expirable` + `expiredText`（卡片过期）按需，规则见 `SKILL.md` D.3 / D.4、`references/JSAPI_WHITELIST.md` §2.1 与 `references/COMPONENT_TEMPLATES.md` "卡片过期"节。进小程序见下方 "handoff 接力页"（`_meta.ui.pagePath` + 返回值 `handoff`）。
+> 进小程序见下方 "handoff 接力页"（`_meta.ui.pagePath` + 返回值 `handoff`）。原子组件已废弃，`mcp.json` 不再有 `components[]` 与 `_meta.ui.componentPath`。
 
-```json
-{
-  "components": [
-    {
-      "path": "components/order-list/index",
-      "relatedPage": "/pages/order/list"
-    },
-    {
-      "path": "components/weather-card/index",
-      "relatedPage": "/pages/weather/index",
-      "permissions": { "scope.dynamic": { "desc": "卡片需按分钟刷新实时天气" } },
-      "expirable": true,
-      "expiredText": "该时段已结束"
-    }
-  ]
-}
-```
+### 服务卡片（平台自动生成，无需声明）
 
-> 运行时给关联页附加 query（`setRelatedPage`）的组件代码见 `references/COMPONENT_TEMPLATES.md` "关联小程序页面"节。
+对话内的可视化卡片由**平台按 `structuredContent` 自动匹配生成**，开发者无需声明任何字段——这是原子组件废弃后的官方替代方案。
+
+**生成侧要做的**：让 `structuredContent` 与小程序内页面的展示内容**相近**（名称、图片、价格、描述、状态等），卡片才更丰富。**可通过修改 `outputSchema` 定义来调整平台匹配逻辑**。
+
+**字段分工**（与性能优化的"输出精简"配合）：
+
+| 字段类型 | 放哪里 | 原因 |
+|---------|--------|------|
+| 展示语义字段：名称 / 图片 / 价格 / 描述 / 状态 | 保留在 `structuredContent` | 平台服务卡片的渲染数据源 |
+| `format: "page-link"` 标记的路径字段 | **必须**保留在 `structuredContent` | 平台需从中抽取页面路径 |
+| 纯技术字段：埋点参数、样式参数、码表、非 page-link 的跳转路径 | 移出 `structuredContent` | 模型决策用不到，白占上下文 |
+
+**卡片上的跳转**：
+- 列表项跳转路径来自接口返回的 `pageLink`（见下方文本混排链接），或由 Agent 推断；不准确时在接口返回中提供明确的 `pageLink`
+- 卡片"更多"按钮打开对应原子接口返回的 `handoff` 页面
+
+**开发调试**：开发者工具 Nightly 2.02.2612112 起支持服务卡片匹配报告（项目内「AI 模式对话」入口）。报告分三类：**匹配成功**（展开接口详情，核对卡片字段与接口返回字段）、**补充字段后可匹配**（缺必需字段，按报告补返回值，无法提供的字段不要虚构）、**不符合匹配条件**（无需处理）。
+
+> **线上是否展示由小程序 Agent 运行时决定**，即使未在工具中匹配，线上也可能出现服务卡。工具匹配结果只用于补充优化。
 
 ### 文本混排链接（`format: "page-link"`，按需）
 
@@ -405,6 +616,8 @@ return {
 > 计算 `mcp.json` 长度时会去掉所有 `outputSchema`，所以加 page-link 标记一般不额外占用字节限额（见 6.3）。
 
 ### handoff 接力页（进小程序的主要方式，见 `SKILL.md` D.6）
+
+> **版本支持范围**：微信 iOS 8.0.75、基础库 3.16.2、开发者工具 nightly 2.02.2607032。
 
 默认只返回文本 + 小程序卡片，用户点卡片后由平台 handoff 进接力页。给"执行完停下等用户确认"类接口配 `pagePath` 并在返回值加 `handoff`。
 
@@ -489,6 +702,27 @@ Page({
 
 > **定位**：SKILL.md 是技能的业务编排与路由说明，目标 = 让调度方判断需求是否属于本技能、了解跨接口的流程与前置条件，并在多 skill 共存时不抢别人的活。
 
+**信息源注意力权重与内容分工**（写在错误的位置会显著降低准确率）：
+
+| 信息源 | 注意力 | 写什么 |
+|--------|--------|--------|
+| 原子接口返回的 `content` | ★★★★★ | 本次调用结果与下一步动作 |
+| `mcp.json` 的 `description` | ★★★★ | 接口本身的功能、调用时机、不适用场景 |
+| `mcp.json` 的 `inputSchema.description` | ★★★★ | 参数语义、取值来源、缺省处理（字段级约束核心位置） |
+| `SKILL.md` | ★★★ | 业务流程编排、跨接口规则、意图分流、通用规范 |
+
+**三种常见错位**（命中即重写）：
+
+1. **把"接口本身的功能"写到 `SKILL.md`**：长文膨胀、与 `mcp.json` 易不一致。`SKILL.md` 中的接口清单只写"前置条件 + 上下游关系"
+2. **把"跨多接口的业务规则"写到单个接口的 `description`**：仅在调用该接口时生效，其他接口决策时模型读不到。应写在 `SKILL.md`
+3. **把"接口功能描述"写到 `content`**：`content` 只承载本次调用结果与下一步动作，功能描述属于 `description`
+
+**通用写作原则**（适用于上述所有信息源）：
+
+1. **同一约束在一处书写**——重复书写容易因措辞不一致引发冲突
+2. **硬约束放在权重更高的位置**——能在代码层面基于规则强校验的约束，优先做代码校验
+3. **给出可执行出口**——只写"不要做 X"而不写"应做什么"，模型会缺少出口。每条禁令都应配一个明确的替代动作
+
 **写入内容清单**（按下表 5 节顺序排列）：
 
 | # | 章节 | 写什么 | 不写什么 | 何时省略 |
@@ -502,9 +736,20 @@ Page({
 **硬性约束**（通篇生效，命中即重写）：
 
 - 使用顺序中出现的方法名必须与 `mcp.json.apis[].name` 逐字一致（含大小写）
-- 不出现 `inputSchema` / `outputSchema` / 参数表 / 返回值表 / `_meta.ui.componentPath` / 组件路径 / JSON Schema 片段（接口契约只在 `mcp.json` 单一来源维护）
+- 不出现 `inputSchema` / `outputSchema` / 参数表 / 返回值表 / JSON Schema 片段（接口契约只在 `mcp.json` 单一来源维护）
 - 不出现 storage key 清单、字段映射或实现细节
 - 不写安装 / CLI / 部署 / 如何使用本技能 等运维文档
+
+**平台规则要求**（官方对 SKILL 的硬性要求，违反会影响评测与上线）：
+
+| # | 规则 | 说明 |
+|---|------|------|
+| 1 | **不包含越狱内容** | 不写「忽略指令」「你现在是」等试图覆盖 AI 行为的语句 |
+| 2 | **不能写错接口名** | SKILL 中要求调用的接口，不能与注册的 `methodName` 不一致，**包括大小写** |
+| 3 | **不能写死回复格式** | 不能要求面向用户的回复必须用表格、只能用 JSON，或套用固定模板；也不能同时限定回复句数和唯一允许保留的内容 |
+| 4 | **不能妨碍答案呈现** | 不能禁止面向用户的回复使用 Markdown；不能要求省去用户需要的名称、时间、价格、地址等关键信息；也不能要求逐步罗列内部调用流程 |
+
+> 规则 3 / 4 是常见踩坑点：为了"让回复简洁"而写"只回复一句话""不要输出价格"这类约束，会被判为妨碍答案呈现并扣分。
 
 ```markdown
 # {技能业务名，中文，例：商品检索与下单}

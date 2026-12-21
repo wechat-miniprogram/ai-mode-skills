@@ -9,6 +9,49 @@
 
 ## wxa-skills-generate
 
+### [0.4.0] - 2026-12-21
+
+> 对齐微信官方「小程序 AI 开发模式」文档（2026-12 快照）。**原子组件已废弃**，产物形态改为「原子接口 + 页面接力」，对话内展示由平台服务卡片按 `structuredContent` 自动生成。
+
+#### 💥 破坏性变更
+
+- **移除原子组件**（官方 2026-07-03 起组件暂不支持调试，接入方式全文已无组件、API 支持表仅剩原子接口列）：删除 `references/COMPONENT_TEMPLATES.md`、`ATOMIC_COMPONENT_DESIGN.md`、`ATOMIC_COMPONENT_CSS.md`、`HALF_SCREEN.md`（`openDetailPage` 依赖 `getViewContext(this)`，随组件失效）、`STYLE_MIGRATION.md` 共 5 个文件；`SKILL.md` 删除 D.2 组件侧白名单 / D.3 组件配置 / D.4 卡片过期 / D.5 半屏 / D.8 button open-type / E 组件约束、5.1–5.4 组件四个前置，以及阶段 0/2/4/5 的组件项。`mcp.json` 不再有 `components[]` 与 `_meta.ui.componentPath`
+- **接口侧不可用 API 改由接力页承载（扩大可用范围，不再阻断）**：`JSAPI_WHITELIST.md §2`「组件侧白名单」改为「接口侧不可用（接力页可用）」。支付（`requestPayment` 系 / `openBusinessView`）、系统选择器（`choose*`）、扫码、媒体采集、主动打开原生页/面板、界面反馈、振动、地图 `MapContext.*` 在原子接口内调用会失败，但 **handoff 接力页是普通小程序页面、全部可用**——原子接口照常生成（返回数据 + `handoff`），交互移到接力页。判定规则由 3 条扩为 4 条，区分「移交接力页」与「真无替代」；阻断规则 B 相应收窄为「仅依赖不可迁移 JSAPI（§3）且无替代」
+- **白名单移除已不在官方新增 API 列表的 `expireAllCards`**；`D.7` 替代策略由「组件侧改用 X」改为「接力页改用 X」
+
+#### ✨ 新增
+
+- **服务卡片**（原子组件的官方替代）：卡片由平台按 `structuredContent` 自动匹配生成，**无需声明任何字段**；给出字段分工表（展示语义字段与 `page-link` 字段保留，埋点/样式/码表移出）与开发调试报告三类结果说明。`SKILL.md` 4.2 + `CODE_TEMPLATES.md` 第四节
+- **`content` 事实 + 动作两段式**：`content` 是权重最高的信息源（★★★★★），须先陈述客观事实再给下一步动作——只有动作没有事实时，模型会把"展示卡片"理解为"准备调下一步接口"而跳过等待用户确认。含三条硬规则（不与 `structuredContent` 重复 / 不写接口功能描述 / 不手写 Markdown 超链接）。`SKILL.md` 5.7 + `CODE_TEMPLATES.md` §2.0.1
+- **失败 / 空结果三段式**：具体事实 + 下一步出口 + 不应做的动作（禁令须与出口配对）。`CODE_TEMPLATES.md` §2.0.2
+- **`isError` 语义**：明确「查询正常执行只是结果为空」**不得**标 `isError: true`——标错会让模型当成故障反复重试或致歉，而非引导用户换关键词。`SKILL.md` 5.7 + `CODE_TEMPLATES.md` §2.0.3
+- **用户 query 透传 `_meta.context.query`**（需基础库 3.17.5+）：平台直接提供本轮用户原文，无需模型复述；接口函数用**第二个参数**接收（`async function fn(args = {}, context = {})`）。含 5 条硬规则（默认参数兜底 / 读取兜底 / 禁止修改 / 声明即使用 / `desc` 写明用途）与迁移提示。`SKILL.md` 4.2 + `CODE_TEMPLATES.md` §2.3
+- **平台 4 条 SKILL 硬规则**：① 不含越狱内容；② 接口名与注册的 `methodName` 一致（含大小写）；③ 不写死回复格式；④ 不妨碍答案呈现。规则 ③/④ 为常见踩坑点——为"让回复简洁"写"只回复一句话""不要输出价格"会被判妨碍答案呈现并扣分。`SKILL.md` 5.7 + `CODE_TEMPLATES.md` 第五节
+- **登录与授权体验红线**（平台专项评测，命中直接压分）：新增 `AUTH_MIGRATION.md §1.1`——不得提前申请权限、优先平台授权组件（自建第三方授权页/登录页会被判"未使用官方授权组件"扣分）、文案与页面须一致、公有数据查询不强行登录、同意后页面须有效、不重复要求授权、拒绝分支也要有正确表现；含 4 个推荐方案。`SKILL.md` 5.6 同步
+- **性能优化 4 项**：新增 `SKILL.md` 4.5「性能优化（每次设计必过）」——每次原子接口调用对应一段完整往返、通常 1~2 秒额外耗时，按改造成本由低到高：输出精简（建议所有 SKILL 执行）/ `apiCalls` 链式调用 / 公共逻辑下沉为中间件 / 绑定接口合并，各含判定条件与不适用情形
+- **`description` 与字段 `description` 写法**：接口 5 条（动词+名词小驼峰 / 首句声明业务对象而非入参 / 不写内部实现细节 / 职责单一不重叠 / 同名字段统一命名）；字段 3 条（优先传 ID 而非自然语言 / 普通字段多样化举例 + 明确缺省处理 / ID 类声明取值来源接口），均附正反例。`SKILL.md` 4.2
+- **信息源注意力权重与内容分工**：`content` ★★★★★ > `mcp.json.description` ★★★★ ≈ `inputSchema.description` ★★★★ > `SKILL.md` ★★★，加三种常见错位与三条通用写作原则。`SKILL.md` 5.7 + `CODE_TEMPLATES.md` 第五节
+- **最终回复事件 `agent.events.agentReply`**（需基础库 3.18.1+）：`app.json` 声明 + 每个 SKILL 的 `skill.onAgentReply` 注册（**多分包须各自注册**）；含事件参数字段表与触发边界（`apiCallList` 不含返回值与耗时、`sessionId` 非单轮唯一标识）。`SKILL.md` 6.0 + `CODE_TEMPLATES.md` §3.3
+
+#### ♻️ 变更
+
+- **硬性约束 A「依赖主包登录态」与中间件调和**：原「每次执行接口前 `ensureLogin()`」改为「由中间件统一保证（`skill.use()`），**或**各接口入口 `await ensureLogin()`，**二选一不混用**」——与官方"公共前置下沉中间件以省一次往返"的建议一致
+- **中间件使用原则补齐**：须幂等无副作用；整个中间件链与原子接口**共享同一超时上限**（当前 300s），中间件内不应引入长耗时逻辑。`CODE_TEMPLATES.md` §3.2
+- **handoff 补版本支持范围**：微信 iOS 8.0.75 / 基础库 3.16.2 / 开发者工具 nightly 2.02.2607032
+- **API 支持表核对（官方文档冲突取舍）**：`chooseAddress` 在 `api.md`（2026-06-29）标"支持"、但 changelog（2026-07-03）列入"不再支持"——以 changelog 为准归入 §2，附回退条件；人脸检测 `requestFacialVerify` 在官方表内自相矛盾，标注**生成前须实测**，禁止用 `if (wx.x)` 兜底掩盖
+- **术语约定与阶段 0 澄清话术**：明确原子组件已废弃，用户要求生成 GUI 卡片时说明该能力已下线并指向「服务卡片 + handoff 接力页」
+
+#### 🐛 修复
+
+- **`D.7` 误列 `previewImage` 为"两侧都禁用"**：该 API 实为接口侧不可用、接力页可用（改用 `previewMedia`），已从 D.7 高频项移除并补说明
+- **阶段 2 功能清单字段**：`needsComponent` 改为 `needsHandoff` + `handoffReason`（含必须依赖接口侧不可用 API 的交互，如支付、选地址、扫码）
+
+#### 📝 文档
+
+- 保留 `D.1` / `D.6` / `D.7` / `D.9` 与阶段 6 编号不变，避免打断 `wxa-skills-validate` 的交叉引用
+- 交棒文案去掉 `cli agent render` 环节
+- `README.md` 去掉渲染验证与组件描述，评测标注为「已废弃，不再维护」
+
 ### [0.3.0] - 2026-09-04
 
 > 对齐微信官方「小程序 AI 开发模式」文档（2026-09-04 快照）
@@ -152,6 +195,46 @@
 ---
 
 ## wxa-skills-validate
+
+### [0.4.0] - 2026-12-21
+
+> 与 `wxa-skills-generate` 0.4.0 配套。**原子组件已废弃**，校验不再覆盖组件与 render 截图闭环，验收只针对原子接口 execute。
+
+#### 💥 破坏性变更
+
+- **移除 8 条组件规则**：V003 WXML 组件白名单 / V005 CSS 禁止属性 / V006 CSS 禁止选择器 / V010 组件取值-接口返回一致性 / V011 setData-WXML 绑定一致性 / V012 组件四件套齐全 / V015 原子组件必须配置关联小程序页面 / V021 静态组件禁用网络请求与定时器。同步移除对应 checker 与 16 个组件专属 helper（`resolveComponentBase` / `findComponentDirs` / `extractWxmlBindings` / `extractSetDataFields` / `collectComponentModuleFiles` 等），`checkSingleRule` 去掉 `componentFile` 分支。`validate.mjs` 1696 → 1158 行
+- **删除 `scripts/render.mjs`**（render 链路随组件废弃）；`scripts/lib.mjs` 删除 `callAgentRender` 及其 snapshot 拆解 helper
+- **规则编号保留不回收**：V003 / V005 / V006 / V010 / V011 / V012 / V015 / V021 留空档（与既有 V004 一致），新增「已移除规则（组件相关）」表说明移除原因与历史报告识别方式
+- **修复决策表删 T3 / T4 / T5 / T-relatedPage / T-dynamic**；`D 类：render 核对不通过` 整节删除；判别口诀由「T1~T6」调整为「T1/T2/T6」
+
+#### ✨ 新增
+
+- **V009 补 `outputSchema` / `page-link` 弱校验（全部 `warning`，不阻断 build）**：服务卡片由平台按 `structuredContent` 自动匹配，官方明确「可通过修改 `outputSchema` 定义来调整，这会影响服务卡匹配时选择的逻辑」；文本混排链接也依赖 `outputSchema` 抽取页面路径。**`outputSchema` 写错时真机 execute 完全看不出来**（`isError: false`、数据正常），只有平台匹配时才失效——属"静态能拦、运行时不报"。新增 6 项 warning：
+  - `structuredContent` 无法静态确定（变量引用 / 工厂函数 / 展开运算符）→ 提示真机核对，**不再静默 pass**
+  - 返回了 `structuredContent` 但未声明 `outputSchema` → 提示补上（官方建议填写；缺失时平台无匹配依据）
+  - `page-link` 字段 `type` 非 `"string"` → 平台扫不到
+  - `page-link` 字段缺必填的 `x-link-text-field`
+  - `x-link-text-field` 指向不存在的同级字段（列出同级可用字段）
+  - `x-link-text-field` 指向的字段非 `string` 类型
+  - 新增 `collectPageLinkFields` 递归收集（只认 `object+properties` 与 `array+items`，`oneOf`/`anyOf`/`$ref` 不展开，与官方一致）
+- **`T-wx-jsapi` 语义重写**：接口侧不可用 API（支付 / 选择器 / 扫码等）**不再是"错误"**——应由原子接口返回数据 + `handoff`，交互移到接力页；只有真不可迁移（`JSAPI_WHITELIST.md §3`）才按 D.7 处理。`C.1` 子类按 §2/§3 重新分流
+- **闭环自检简化**：`structuredContent` 业务数据非空 + 未命中不可修复类/工具不稳定
+
+#### 🐛 修复
+
+- **V009 嵌套字段误报（假 error）**：`extractStructuredFields` 原先把数组项字段平铺到顶层，导致官方 4.3 的 `searchGoods` 示例（`pagePath` 在 `items.items` 内）报 `goodsId` / `name` / `price` / `pagePath` 四个假 error。现改为只取 `structuredContent` **顶层**键，用 `findMatchingBracket` + 新增 `collectTopLevelObjectKeys` 正确跳过嵌套对象/数组/字符串/注释/展开运算符
+- **`extractStructuredFields` 返回值语义区分**：无法静态确定时返回 `null`（原返回空数组），避免与"未返回 `structuredContent` 的纯文本接口"混淆——后者仍正常 `pass`
+- **`V001` 错误类型映射**：由已不存在的 `T5 合规性违规` 改为 `T1 命名/结构`
+- **阶段 1 清单表述**：「按 T1~T9 分类修复」改为「按下方修复决策表的 T 类型分类修复」（T3/T4/T5 已随组件移除）
+
+#### ♻️ 变更
+
+- **阶段 4「execute 与 render」→「execute」**：删 4.2 render、4.3 五项核对；验收目标 / 执行清单 / 工作目录 / 回溯记录 / 终止条件 / 交付产物全部去掉组件与 render 维度
+- **禁止动作新增**：禁止为通过校验而新增原子组件（`components/` / `_meta.ui.componentPath` / `mcp.json.components[]`）；发现产物含这些残留时提示用户移除
+- **`VALIDATE_RULES.md` V009** 补「为什么重要」、顶层比对说明、warning 子项表、`page-link` 平台约束；并明确说明**不校验 `format` 拼写本身**（误写 `pagelink` 时该字段不会被识别为 page-link，本规则无从发现）
+- **`CLI_AGENT_REFERENCE.md`**：删整个 render 章节并重新编号；1.3 补「真机核对 `outputSchema` 对齐」要求
+- **`DELIVERY_TEMPLATE.md`**：删 render / 截图 / 组件树维度
+- **剩余 12 条规则**：V001 V002 V007 V008 V009 V013 V014 V016 V017 V018 V019 V020
 
 ### [0.3.0] - 2026-09-04
 
