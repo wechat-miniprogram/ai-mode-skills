@@ -129,7 +129,7 @@ wx\.cloud\.callContainer\s*\(\s*\{
 
 ## 三、JSAPI 使用搜索模式
 
-> ⚠️ 以下是技能分包**白名单内**支持的 JSAPI 搜索模式。**完整白名单见 `references/JSAPI_WHITELIST.md`**（`SKILL.md` D 节只列高频项）。源项目中可能用到白名单之外的接口（如 `wx.navigateTo`、`wx.showModal`），这些不可迁移，提取时应标记并按 D.7 / D.9 判定规则处理。
+> ⚠️ 以下是技能分包**接口侧白名单内**支持的 JSAPI 搜索模式。**完整清单见 `references/JSAPI_WHITELIST.md`**（`SKILL.md` D 节只列高频项）。源项目中可能用到接口侧不可用或不可迁移的接口（如 `wx.chooseMedia`、`wx.navigateTo`、`wx.showModal`），提取时应标记并按 D.7 / D.9 判定规则处理（多数是"交互移交接力页"，不是阻断）。
 
 ### 定位相关
 
@@ -173,7 +173,7 @@ wx.openBusinessView({
 })
 ```
 
-> `wx.openBusinessView` 的 `businessType` 仅使用官方 API 支持列表列出的值；原子接口负责返回支付参数，原子组件负责调用支付 API。生成前对照 `references/JSAPI_WHITELIST.md`。
+> `wx.openBusinessView` 的 `businessType` 仅使用官方 API 支持列表列出的值；支付类 API **原子接口内不可用**——原子接口负责返回支付参数（预下单结果），由 **handoff 接力页**调用支付 API。生成前对照 `references/JSAPI_WHITELIST.md §2`。
 
 ### 登录与授权相关
 
@@ -207,13 +207,13 @@ wx\.chooseMessageFile\s*\(
 wx\.previewMedia\s*\(
 ```
 
-> `wx.previewMedia`、`wx.chooseMedia`、`wx.chooseMessageFile` 都在原子组件侧使用，原子接口不支持。
+> `wx.previewMedia`、`wx.chooseMedia`、`wx.chooseMessageFile` **原子接口内不可用**，须移交接力页实现（见 `references/JSAPI_WHITELIST.md §2`）。原子接口负责返回数据 + `handoff`，不阻断。
 
 老接口替换：
-- `wx.chooseImage` / `wx.chooseVideo` → 统一改为 `wx.chooseMedia`
-- `wx.previewImage` → 组件侧改为 `wx.previewMedia`
+- `wx.chooseImage` / `wx.chooseVideo` → 统一改为 `wx.chooseMedia`（接力页内）
+- `wx.previewImage` → 接力页内改为 `wx.previewMedia`
 
-### 选择、保存与扫码（组件侧）
+### 选择、保存与扫码（接口侧不可用 → 接力页）
 
 ```regex
 wx\.chooseLocation\s*\(
@@ -224,7 +224,7 @@ wx\.saveImageToPhotosAlbum\s*\(
 wx\.scanCode\s*\(
 ```
 
-这些能力在原子组件侧可用，不需要声明 `scope.dynamic`；调用时机按各 API 的官方说明处理。
+这些能力在**原子接口内不可用**，但 **handoff 接力页是普通小程序页面、全部可用**：原子接口照常生成（返回数据 + `handoff`），把该交互放到接力页实现（见 `SKILL.md` D.6 / D.9、`references/JSAPI_WHITELIST.md §2`）。调用时机按各 API 的官方说明处理。
 
 ### 上传下载
 
@@ -254,7 +254,7 @@ wx\.getWindowInfo\s*\(
 wx\.getUserCryptoManager\s*\(
 ```
 
-`wx.env`、`wx.getDeviceInfo`、`wx.getAppBaseInfo`、`wx.getWindowInfo` 接口与组件**均可用**；`wx.getUserCryptoManager` 仅接口可用。
+`wx.env`、`wx.getDeviceInfo`、`wx.getAppBaseInfo`、`wx.getWindowInfo` 接口侧可用；`wx.getUserCryptoManager` 仅接口侧可用。
 
 ### 云开发相关
 
@@ -264,22 +264,36 @@ wx\.cloud\.callFunction\s*\(
 wx\.cloud\.database\s*\(
 ```
 
-> 云开发仅在原子接口中可用，组件侧不可用。
+> 云开发仅在原子接口中可用。
 
-### 不可迁移的 JSAPI（仅用于分析记录）
+### 接口侧不可用 / 不可迁移的 JSAPI（仅用于分析记录）
 
-以下 JSAPI 不在技能分包白名单中，生成代码时不应使用：
+以下 JSAPI **在原子接口内不可调用**。分两类处理：
+
+**① 接口侧不可用 → 交互移交接力页**（不阻断，见 `JSAPI_WHITELIST.md §2`）：
+
+```regex
+wx\.(requestPayment|requestVirtualPayment|verifyPaymentPassword|requestJointPayment|openPublicServicePayment|openBusinessView)\s*\(
+wx\.(chooseMedia|chooseMessageFile|saveImageToPhotosAlbum|chooseLocation|chooseAddress|chooseInvoice|chooseInvoiceTitle)\s*\(
+wx\.(scanCode|previewMedia|previewImage|showToast|hideToast)\s*\(
+wx\.(openLocation|makePhoneCall|openDocument|openSetting|openPrivacyContract|shareAppMessage)\s*\(
+wx\.(vibrateShort|vibrateLong)\s*\(
+```
+
+原子接口照常生成（返回数据 + `handoff`），把该交互放到接力页实现。
+
+**② 两侧都禁用 → 真的无替代**（见 `JSAPI_WHITELIST.md §3`）：
 
 ```regex
 wx\.(chooseImage|chooseVideo)\s*\(
-wx\.(setClipboardData|getClipboardData|previewImage)\s*\(
+wx\.(setClipboardData|getClipboardData)\s*\(
 wx\.(getUserProfile|getUserInfo)\s*\(
 wx\.(navigateTo|redirectTo|switchTab|reLaunch|navigateBack)\s*\(
-wx\.(showToast|showModal|showLoading|showActionSheet|hideToast|hideLoading)\s*\(
+wx\.(showModal|showLoading|showActionSheet|hideLoading)\s*\(
 wx\.(pageScrollTo|createAnimation|createSelectorQuery|createCanvasContext)\s*\(
 ```
 
-遇到源项目中使用了这些接口的业务功能时，按 `references/JSAPI_WHITELIST.md` §3/§4 的替代策略与判定规则处理。
+遇到源项目中使用了这些接口的业务功能时，按 `references/JSAPI_WHITELIST.md` §2/§3/§4 的替代策略与判定规则处理。
 
 ### JSAPI 调用上下文分析
 

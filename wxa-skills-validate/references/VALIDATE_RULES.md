@@ -1,10 +1,12 @@
-# validate.mjs 内置规则详解（V001~V021）
+# validate.mjs 内置规则详解
 
 > 本文件列出 `scripts/validate.mjs` 内置的所有校验规则。当 `validate-report.json` 中出现未知的 `id` 时按本文定位。
 >
 > 自定义规则通过 `--rules <path>` 合并（相同 id 覆盖内置）。
 >
-> **规则编号稳定、不回收**：编号一经使用即固定，废弃规则直接留空（当前空档：V004），不重排后续编号，以保证 `validate-report.json` 的 id、`--rules` 覆盖与历史引用不错位。
+> **规则编号稳定、不回收**：编号一经使用即固定，废弃规则直接留空、不重排后续编号，以保证 `validate-report.json` 的 id、`--rules` 覆盖与历史引用不错位。
+>
+> **原子组件已废弃**：组件相关规则（V003 / V005 / V006 / V010 / V011 / V012 / V015 / V021）已全部移除，产物只校验原子接口 + handoff 接力页。
 
 ---
 
@@ -12,26 +14,19 @@
 
 - [单文件规则（regex 扫描）](#单文件规则regex-扫描)
   - [V001 禁止依赖主包](#v001-禁止依赖主包)
-  - [V002 已注册接口必须为 async function](#v002-已注册接口必须为-async-function)
-  - [V003 WXML 组件白名单](#v003-wxml-组件白名单)
-  - [V005 CSS 禁止属性](#v005-css-禁止属性)
-  - [V006 CSS 禁止选择器](#v006-css-禁止选择器)
 - [跨文件规则](#跨文件规则)
+  - [V002 已注册接口必须为 async function](#v002-已注册接口必须为-async-function)
   - [V007 定义-注册一致性](#v007-定义-注册一致性)
   - [V008 注册-实现一致性](#v008-注册-实现一致性)
   - [V009 接口返回值-outputSchema 一致性](#v009-接口返回值-outputschema-一致性)
-  - [V010 组件取值-接口返回一致性](#v010-组件取值-接口返回一致性)
-  - [V011 setData-WXML 绑定一致性](#v011-setdata-wxml-绑定一致性)
-  - [V012 原子接口若关联原子组件则需文件齐全](#v012-原子接口若关联原子组件则需文件齐全)
   - [V013 mcp.json 体积限制](#v013-mcpjson-体积限制)
   - [V014 SKILL.md 必须存在且文件名严格大写](#v014-skillmd-必须存在且文件名严格大写)
-  - [V015 原子组件必须配置关联小程序页面](#v015-原子组件必须配置关联小程序页面)
   - [V016 app.json 的 agent.skills[].description 必须存在且非空](#v016-appjson-的-agentskillsdescription-必须存在且非空)
   - [V017 handoff 接力页 pagePath 校验](#v017-handoff-接力页-pagepath-校验)
   - [V018 handoff query 参数名与接力页 onLoad 一致性](#v018-handoff-query-参数名与接力页-onload-一致性)
   - [V019 敏感接口初筛待模型判断](#v019-敏感接口初筛待模型判断)
   - [V020 体积与数量上限](#v020-体积与数量上限)
-  - [V021 静态原子组件禁用网络请求与定时器](#v021-静态原子组件禁用网络请求与定时器)
+- [已移除规则（组件相关）](#已移除规则组件相关)
 - [规则与错误类型映射](#规则与错误类型映射)
 
 ---
@@ -47,6 +42,10 @@
   - 落到分包根之外 → ❌ "超出 skill 分包边界"
   - 落入兄弟 skill 私有子树 → ❌ "落入另一个 skill 的私有目录"
 - **典型修复**：跨 skill 复用工具 → 抽到 `skills/_shared/`，用 `require('../../_shared/xxx')`；越界相对路径 → 把目标模块挪入分包，或改为入参/JSAPI
+
+---
+
+## 跨文件规则
 
 ### V002 已注册接口必须为 async function
 
@@ -66,87 +65,6 @@
 `apis/` 目录下未被 `mcp.json` 注册的工具函数**不会**被检查，避免对辅助模块的误判。
 
 **典型修复**：把注册接口改为 `async function` 或 `async () => {}`；若目标函数只是工具函数，请将其移到同级 `utils/` 目录并在 `mcp.json` 中取消其注册。
-
-### V003 WXML 组件白名单
-
-- **阶段**：`component`
-- **级别**：`error`
-- **类型**：`regex_absent`（以下模式**不允许出现**）
-- **目标**：每个 `mcp.json.apis[]._meta.ui.componentPath` 对应的 `<componentPath>.wxml`
-
-| 正则 | 含义 |
-|------|------|
-| `<(?!view\|text\|image\|map\|button\|canvas\|scroll-view\|collapsible-view\|block\|template\|\\/\|!--)[a-zA-Z]` | 仅允许 `view` / `text` / `image` / `map` / `button` / `canvas` / `scroll-view` / `collapsible-view` 八种内置组件（含 `block` / `template` 和注释）。禁用 `navigator` / `swiper` / `input` / `textarea` / `picker` / `checkbox` / `radio` / `form` / `slider` / `switch` / `editor` / `rich-text` / `icon` / `progress` / `web-view` 等 |
-| `<button[^>]*\sopen-type\s*=` | 原子组件的 `<button>` 不支持 `open-type` 属性 |
-| `<scroll-view(?![^>]*\sscroll-x(?:[\s=>]\|$))` | `<scroll-view>` 必须显式声明 `scroll-x`（仅支持横向滚动） |
-| `<scroll-view[^>]*\sscroll-y\s*=\s*["']?(?:true\|\{\{\s*true\s*\}\})` | `<scroll-view>` 不支持 `scroll-y="true"`（纵向滚动不支持） |
-| `<image[^>]*\ssrc\s*=\s*["'][^"'{]*\.(?:webp\|gif\|svg\|bmp\|avif)\b` | `image` 仅支持 png / jpg 格式（且仅网络地址） |
-| `\sbind(?::)?(?:touchstart\|touchmove\|touchend\|touchcancel\|longpress\|longtap\|input\|change\|submit\|scroll\|blur\|focus\|confirm)\s*=` | 原子组件仅支持 `tap` 事件与 `image` 的 `load` / `error` 事件 |
-
-**典型修复**：
-- 纵向内容过多 → `<collapsible-view>` 展开**半屏原子组件**（把每一项作为其直接子节点）；它仍属于原子组件，不是另开半屏页面。或减少展示条数 + 上行"查看更多"`api/call`
-- 横向超长内容 → `<scroll-view scroll-x="true">` 包裹横向列表（如商品横滚卡片）
-- `<scroll-view scroll-y>` 纵向滚动 → 改为 `collapsible-view`（半屏原子组件）或减少展示条数
-- `<navigator>` → `<view>` 带 `bindtap`（小程序 AI 不在页面栈内导航时直接删除）
-- `<swiper>` → 用 `<view>` 列表平铺，或 `<scroll-view scroll-x>` 横滚展示
-- `<input>` / `<textarea>` / `<picker>` → 交互类不适合原子组件，删除后由小程序 AI 对话收集入参
-- `<button open-type="getPhoneNumber" bindgetphonenumber="...">` → 手机号只能在原子接口侧取，组件侧删除该按钮或改为上行 `api/call`
-- `<button open-type="share">` → `<button bindtap="onShare">` + 在 handler 内调 `wx.shareAppMessage(...)`
-- `bindtouchstart` / `bindlongpress` 等 → 改为 `bindtap`；`image` 的加载态用 `binderror` / `bindload`
-- `.webp` / `.gif` 图片 → 换成 png / jpg 地址
-
-### V005 CSS 禁止属性
-
-- **阶段**：`component`
-- **级别**：`error`
-- **类型**：`regex_absent`
-- **目标**：每个 `mcp.json.apis[]._meta.ui.componentPath` 对应的 `<componentPath>.wxss`
-
-> 判定基准是官方「运行机制 - WXSS 属性支持范围」那张白名单表，**表里没有的属性一律当作不支持**。
-
-| 正则 | 禁用内容 |
-|------|----------|
-| `position\s*:\s*fixed` | `position: fixed` |
-| `position\s*:\s*sticky` | `position: sticky` |
-| `z-index\s*:` | `z-index` |
-| `display\s*:\s*grid` | `display: grid` |
-| `display\s*:\s*table` | `display: table` |
-| `display\s*:\s*inline-flex` | `display: inline-flex` |
-| `display\s*:\s*-webkit-box` | `display: -webkit-box`（多行截断改用 `-wx-line-clamp`） |
-| `float\s*:` | `float` |
-| `text-decoration\s*:` | `text-decoration` |
-| `--[a-zA-Z][\w-]*\s*:` | CSS 变量 `--*` |
-| `(?:^\|[;\{\s])transition(?:-[a-z]+)?\s*:` | `transition`（**原子组件不支持动画**） |
-| `(?:^\|[;\{\s])animation(?:-[a-z]+)?\s*:` | `animation` |
-| `@keyframes\b` | `@keyframes` |
-| `(?:^\|[;\{\s])overflow(?:-x\|-y)?\s*:` | `overflow` / `overflow-x` / `overflow-y` |
-| `-webkit-line-clamp\s*:` | `-webkit-line-clamp`（改用 `-wx-line-clamp`） |
-| `-webkit-box-orient\s*:` | `-webkit-box-orient` |
-| `(?:^\|[;\{\s])(?:row-\|column-)?gap\s*:` | `gap` / `row-gap` / `column-gap` |
-| `cursor\s*:` | `cursor` |
-
-**典型修复**：
-- `transition` / `animation` → 删除，**没有动画**；状态变化直接 `setData` 切类名，按下反馈用组件的 `hover-class`
-- `overflow: hidden` → 直接删除；裁剪由宿主容器完成，组件根节点也不要写 `height` / `max-height` / `min-height`（写了会让 `NotificationType.Overflow` 回调失效）
-- `-webkit-line-clamp: 2` + `display:-webkit-box` + `-webkit-box-orient` 三件套 → 一行 `-wx-line-clamp: 2`
-- 单行省略 → `white-space: nowrap` + `text-overflow: ellipsis`（不要再加 `overflow: hidden`）
-- `gap` → 用 `margin` 控制间距
-- `position: fixed` → `position: absolute`；`display: grid` → `flex`；自定义变量改常量
-
-### V006 CSS 禁止选择器
-
-- **阶段**：`component`
-- **级别**：`error`
-- **类型**：`regex_absent`
-- **目标**：每个 `mcp.json.apis[]._meta.ui.componentPath` 对应的 `<componentPath>.wxss`
-
-禁：子选择器 `>`、相邻兄弟 `+`、通用兄弟 `~`、伪元素 `::*`、伪类 `:hover`/`:focus`/`:active`/`:checked`/`:disabled`/`:first-child`/`:last-child`/`:nth-child`、属性选择器 `[attr=]`。
-
-**典型修复**：全部用**类名选择器**替代；状态用类切换；奇偶行用 JS 预计算类名。
-
----
-
-## 跨文件规则
 
 ### V007 定义-注册一致性
 
@@ -172,58 +90,33 @@
 ### V009 接口返回值-outputSchema 一致性
 
 - **阶段**：`output`
-- **级别**：`error`
+- **级别**：`error`（另含 `warning` 子项）
 
-比对 `apis/<name>.js` 中 `structuredContent: { ... }` 字面量的字段名与 `mcp.json` 中 `outputSchema.properties` 的字段名。
+比对 `apis/<name>.js` 中 `structuredContent: { ... }` 字面量的**顶层**字段名与 `mcp.json` 中 `outputSchema.properties` 的字段名。
 
-**典型 fail**：
+> **为什么重要**：服务卡片由平台按 `structuredContent` 自动匹配生成，官方明确「可通过修改 `outputSchema` 定义来调整，这会影响服务卡匹配时选择的逻辑」；文本混排链接（`format: "page-link"`）也依赖 `outputSchema` 抽取页面路径。`outputSchema` 写错时**真机 execute 看不出来**（`isError: false`、数据正常），只有平台匹配时才失效——属"静态能拦、运行时不报"。
+
+**典型 fail**（`error`，阻断 build）：
 
 - 接口返回了 `{ items: [] }`，但 outputSchema 未声明 `items` → 在 `mcp.json` 的 `outputSchema.properties` 补 `items`
 - `outputSchema.required` 声明了 `items`，但接口未返回 → 在 `structuredContent` 补 `items`
 
-### V010 组件取值-接口返回一致性
+> **只比对顶层字段**：数组项内的字段（如 `items[].goodsId`）对应 `outputSchema` 的 `items.items.properties`，**不平铺到顶层**——平铺会对官方 `page-link` 示例（`pagePath` 在 `items.items` 内）产生假 error。
 
-- **阶段**：`component`
-- **级别**：`error`
+**warning 子项**（不阻断 build，但建议修复）：
 
-比对组件 `components/<name>/index.js` 中的 `result.structuredContent.xxx` 与对应接口的 `structuredContent` 字段。
+| 情况 | 说明 | 修复 |
+|------|------|------|
+| **`structuredContent` 无法静态确定** | 变量引用（`structuredContent: data`）/ 工厂函数（`successResult(msg, {...})`）/ 展开运算符 → 静态提取不到字段，不再静默 pass | 真机 execute 后人工核对实际字段与 `outputSchema` 是否对齐 |
+| **返回了 `structuredContent` 但未声明 `outputSchema`** | 官方建议填写；缺失时平台无服务卡片匹配依据 | 在 `mcp.json` 该接口补 `outputSchema.properties` |
+| **`page-link` 字段 `type` 不是 `"string"`** | 叶子字段必须 `string`，否则平台扫不到 | 把该字段 `type` 改为 `"string"` |
+| **`page-link` 字段缺 `x-link-text-field`** | 该键必填，用作蓝链里的「描述」 | 补 `"x-link-text-field": "<同级描述字段名>"` |
+| **`x-link-text-field` 指向不存在的同级字段** | 必须与路径字段在同一对象上，不能跨层级 | 改为同对象上实际会返回的 string 字段名 |
+| **`x-link-text-field` 指向的字段不是 `string`** | 蓝链描述取不到文本 | 换一个 string 类型的同级字段 |
 
-**关联规则**：
-- 优先按组件 JS 中 `atomicApi: 'xxx'` 元信息匹配接口
-- 其次按 `apis/*.js` 中找字段全集匹配
+**`page-link` 平台约束**（供核对参考）：`format` 须精确写成 `page-link`（不是 `pagelink` / `pageLink`）；只认 `type: object` + `properties` 与 `type: array` + `items` 两种结构（`oneOf` / `anyOf` / `$ref` 不展开）；字段名任意、**以 `format` 为准**；填页面路径（可带 query / hash），不要填 HTTPS 链接；空字符串 / 缺字段会跳过，相同 path 去重，单次结果最多抽 20 条；`isError: true` 时整个 `structuredContent` 被忽略、不抽链接。
 
-**典型 fail**：组件读 `result.structuredContent.items`，但接口返回的是 `list` → 在 `structuredContent` 补 `items`（或改组件读 `list`）。
-
-### V011 setData-WXML 绑定一致性
-
-- **阶段**：`component`
-- **级别**：`error`
-
-双向校验组件 `index.js` 的 `setData({ field: ... })` 与 `index.wxml` 的 `{{field}}`：
-
-- `setData` 有 `x` 但 WXML 未用 `{{x}}` → fail（冗余 setData）
-- WXML 用 `{{x}}` 但 `setData` / `properties` / 忽略名单中都没有 `x` → fail（未定义字段）
-
-**忽略名单**：`item`、`index`、`wx`（`wx:for` 内部变量）。
-
-### V012 原子接口若关联原子组件则需文件齐全
-
-- **阶段**：`component`
-- **级别**：`error`
-
-`mcp.json` 中的 `apis[]` **按需**声明 `_meta.ui.componentPath`（纯操作型/中间态数据接口可不声明，仅负责执行）。**若已声明**，则该路径对应的组件文件必须完整。
-
-**检查项**：
-
-- `_meta.ui.componentPath` 未声明 → 直接 pass，跳过组件文件检查
-- 若已声明：
-  - 为相对 skill 目录的组件基路径
-  - 同基路径存在 `.js` / `.json` / `.wxml` / `.wxss` 四个文件
-
-**典型 fail**：
-
-- `componentPath` 不是相对 skill 目录的基路径 → 改为相对路径，例如 `"components/<name>/index"`
-- 组件缺 `<componentPath>.wxss` → 创建该文件
+> 本规则只校验 `format: "page-link"` 已声明字段的**结构正确性**（`type` / `x-link-text-field` / 同级字段存在性）。**不校验 `format` 拼写本身**（如误写 `pagelink`）——拼错时该字段不会被识别为 page-link，本规则无从发现；生成侧按 `CODE_TEMPLATES.md` 第四节规范书写。
 
 ### V013 mcp.json 体积限制
 
@@ -245,23 +138,6 @@
 每个 skill 目录必须存在文件名**严格为** `SKILL.md` 的文件。`skill.md` / `Skill.md` 等大小写变体一律 fail（macOS / Windows 的默认文件系统通常不区分大小写，本地编辑容易绕过检查，但 Linux / CI / 后台严格区分）。
 
 **典型修复**：把文件重命名为 `SKILL.md`。在默认不区分大小写的系统上直接改大小写可能"改了等于没改"，可先改成临时名再改回：终端执行 `mv skill.md tmp && mv tmp SKILL.md`（用 git 管理时也可 `git mv skill.md SKILL.md`）。文件不存在则按 wxa-skills-generate `references/CODE_TEMPLATES.md` 第五节模板新建。
-
-### V015 原子组件必须配置关联小程序页面
-
-- **阶段**：`component`，**级别**：`error`
-
-原子组件渲染出的 GUI 卡片，标题栏右上角有一个"进入小程序"的入口，靠 `mcp.json` 顶层 `components[]` 里的 `relatedPage` 配置，**这是平台的必填项**——缺失会在 `cli preview` / 上传时被强校验拦下。通过该入口进小程序的场景值为 1442 / 1443。
-
-对 `mcp.json.apis[]` 中每个声明了 `_meta.ui.componentPath` 的接口（未声明则跳过），要求：
-
-1. `mcp.json` 顶层 `components[]` 中存在一条 `path` 与该 `componentPath` **字符串完全相等**（含末尾 `/index`，严格相等、不做归一化）的条目；
-2. 该条目的 `relatedPage` 存在且 trim 后非空；
-3. `relatedPage` **必须以 `/` 开头**（绝对路径）；
-4. 去掉前导 `/`、去掉 query 后，存在于项目 `app.json` 的可路由页面集合中（主包 `pages[]` ∪ 所有分包 `root + '/' + page`）。读不到 `app.json` 时跳过第 4 条。
-
-**运行时配套**：组件可在 `created` 中保存 `this._viewCtx = wx.modelContext.getViewContext(this)`；收到 `NotificationType.Result` 后调 `this._viewCtx.setRelatedPage({ query })` 把业务参数拼进去（只传 `query` 时路径取 `relatedPage`；组件可能关联多个页面时才额外传 `path`）。也可按使用点获取 `viewCtx` 后调用。
-
-**典型修复**：在 `mcp.json` 顶层 `components[]` 追加 `{ "path": "<与接口 _meta.ui.componentPath 完全一致的字符串>", "relatedPage": "/<主包 pages[] 中的页面 或 分包 root+page 拼接>" }`（`relatedPage` 前导 `/` 必填）；业务上没有对应页面时**兜底填首页 `/<app.json.pages[0]>`**。详见 wxa-skills-generate `SKILL.md` D.3。
 
 ### V016 app.json 的 agent.skills[].description 必须存在且非空
 
@@ -300,6 +176,8 @@
 - `pagePath` 不以 `/` 开头 → 补前导 `/`
 - 页面不存在 → 改为 `app.json` 中真实页面
 - 实现未返回 `handoff` → 在返回值顶层增加 `handoff: { query, payload? }`（详见 wxa-skills-generate `SKILL.md` D.6）
+
+> **接口侧不可用 API 的能力**（支付 / 选择器 / 扫码 / 原生面板等）应通过 handoff 交接给接力页实现，这类接口必须配 `pagePath` + 返回 `handoff`（见 wxa-skills-generate `SKILL.md` D.1 末段 / D.6 / D.9）。
 
 ---
 
@@ -410,21 +288,24 @@
 - `page-meta.json` 超限 → 只保留真正需要"账号卡片"引导的页面；接口已能返回页面路径的场景改用 `outputSchema` 的 `format: "page-link"`
 - SKILL 数量超 30 → 合并职责相近的 skill
 
-### V021 静态原子组件禁用网络请求与定时器
+---
 
-- **阶段**：`component`，**级别**：`error`
+## 已移除规则（组件相关）
 
-普通（静态）原子组件**默认不支持登录、网络请求和定时器**；声明 `scope.dynamic` 后可使用。`wx.cloud.*` 在普通和实时动态原子组件中都不支持，数据必须在原子接口中获取。
+> 以下编号随**原子组件废弃**一并移除，编号保留不回收。若历史 `validate-report.json` 中出现这些 id，说明产物是旧版本生成的组件形态——提示用户移除 `components/` 目录、`_meta.ui.componentPath` 与 `mcp.json.components[]`，改用 handoff 接力页。
 
-**检查项**：对每个声明了 `_meta.ui.componentPath` 的接口，读其 `<componentPath>.js` 及相对引用的 JavaScript 模块，扫描 `wx.login(` / `wx.checkSession(` / `wx.request(` / `wx.cloud` / `setTimeout(` / `setInterval(`。
+| 规则 id | 原名称 | 移除原因 |
+|---------|--------|---------|
+| V003 | WXML 组件白名单 | 组件已废弃，不再校验 WXML 标签 / 事件 / 图片格式 |
+| V005 | CSS 禁止属性 | 组件已废弃，不再校验 WXSS 属性支持范围 |
+| V006 | CSS 禁止选择器 | 组件已废弃，不再校验 WXSS 选择器 |
+| V010 | 组件取值-接口返回一致性 | 组件已废弃，不再校验 `result.structuredContent.xxx` |
+| V011 | setData-WXML 绑定一致性 | 组件已废弃，不再校验 `setData` 与 WXML 绑定 |
+| V012 | 原子接口若关联原子组件则需文件齐全 | 组件已废弃，不再要求 `.js` / `.json` / `.wxml` / `.wxss` 四件套 |
+| V015 | 原子组件必须配置关联小程序页面 | 组件已废弃，不再校验 `components[].relatedPage` |
+| V021 | 静态原子组件禁用网络请求与定时器 | 组件已废弃，不再校验 `scope.dynamic` 与组件内云开发 |
 
-**动态组件处理**：声明 `permissions["scope.dynamic"]` 时，仅放行 `wx.login` / `wx.checkSession` / `wx.request` 与定时器；发现 `wx.cloud.*` 仍报错。组件文件不存在 → 跳过（由 V012 负责）。
-
-**典型修复**：
-
-- 组件里 `wx.cloud.*` → 移到原子接口，数据经 `NotificationType.Result` 下发
-- 组件里 `wx.login` / `wx.checkSession` / `wx.request` 或定时器且没有实时需求 → 删除，改为原子接口取数或一次性渲染
-- 确有实时刷新或登录需求 → 在 `mcp.json` 的 `components[]` 该条目加 `"permissions": { "scope.dynamic": { "desc": "<说明使用场景>" } }`。注意此能力需单独审核（正常提审即可），非必要场景不建议用
+> 另有 V004 历史上即为空档。
 
 ---
 
@@ -432,24 +313,18 @@
 
 | 规则 id | 错误类型（SKILL.md 中的分类） | 典型修复路径 |
 |---------|------------------------------|-------------|
-| V001 | T5 合规性违规 | 去除主包依赖，数据通过入参传入 |
+| V001 | T1 命名/结构 | 去除主包依赖，数据通过入参传入 |
 | V002 | T1 命名/结构 | 函数头补 `async` |
-| V003 / V005 / V006 | T5 合规性违规 | 白名单内等价实现 |
 | V007 | T6 注册缺失 | 补 `registerAPI` 或在 `mcp.json` 补 `apis[]` |
 | V008 | T6 注册缺失 | 创建缺失的 `apis/<name>.js` |
-| V009 | T2 Schema 不一致 | 对齐 `structuredContent` 与 `outputSchema` |
-| V010 | T4 组件取值路径错 | 修 `result.structuredContent.xxx` 访问路径 |
-| V011 | T3 组件绑定不一致 | 对齐 `setData` 与 WXML `{{}}` |
-| V012 | T6 注册缺失（组件维度） | 若已声明 `componentPath`，补齐同基路径 `.js` / `.json` / `.wxml` / `.wxss` 文件 |
+| V009 | T2 Schema 不一致（error）/ T2-schema 弱提示（warning） | error：对齐 `structuredContent` 顶层字段与 `outputSchema`；warning：无法静态确定时真机核对、缺 `outputSchema` 时补上、`page-link` 字段结构有误时修正 |
 | V013 | T-mcp-size | 压缩 description/inputSchema 描述文字，或按职责拆分 skill 分包 |
 | V014 | T1 命名/结构 | `SKILL.md` 文件名严格大写 |
-| V015 | T-relatedPage 关联页面缺失 / path 不一致 / 缺前导 `/` | 在 `mcp.json.components[]` 补 `{ path, relatedPage }`，`path` 与接口 `_meta.ui.componentPath` **字符串完全相等**，`relatedPage` **必须以 `/` 开头**，无业务对应页面时填首页 |
 | V016 | T-skill-description skill 描述缺失 | 在 `app.json` 的 `agent.skills[]` 中为该条目补 `description` 字段 |
 | V017 | T-handoff 接力页配置错误 | 修正 `_meta.ui.pagePath`（以 `/` 开头、不含 query、页面真实存在）；补返回值 `handoff` |
 | V018 | T-handoff-query handoff query 参数名不匹配 | 读接力页 onLoad 确认参数名，将 handoff.query 的参数名改为页面实际读取的名称 |
 | V019 | T-destructive | 编辑 manifest 填 `destructive=true`（真敏感）/`false`（误判）+ `destructiveReason` |
 | V020 | T-limits 体积/数量超限 | 精简 `SKILL.md` / `AGENTS.md` / `page-meta.json`，或合并 skill |
-| V021 | T-dynamic 静态组件用了动态能力或任意组件用了云开发 | 静态组件删除 `wx.login` / `wx.checkSession` / `wx.request` / 定时器或声明 `scope.dynamic`；任意组件的云开发移到原子接口 |
 
 ---
 

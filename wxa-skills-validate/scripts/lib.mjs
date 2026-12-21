@@ -1,5 +1,5 @@
 import { writeFile, mkdir, access, readFile, unlink } from "node:fs/promises";
-import { resolve, dirname, join, basename } from "node:path";
+import { resolve, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants as FS, readdirSync, readFileSync, existsSync } from "node:fs";
@@ -116,98 +116,6 @@ export async function callAgentTool({
   if (timeout && timeout !== DEFAULT_TIMEOUT_MS) cliArgs.push("--timeout", String(timeout));
 
   return runCli(cliPath, cliArgs, timeout + 5000);
-}
-
-export async function callAgentRender({
-  project,
-  name,
-  args,
-  cliPath = DEFAULT_CLI_PATH,
-  output,
-  timeout = DEFAULT_TIMEOUT_MS,
-} = {}) {
-  if (!project) throw new Error("缺少必需参数: project");
-  if (!name) throw new Error("缺少必需参数: name");
-
-  const hasFinalOutput = !!output;
-  const cliOutput = hasFinalOutput
-    ? resolve(output)
-    : join(tmpdir(), `wxa-cli-render-${randomUUID()}.json`);
-
-  const cliArgs = [
-    "agent", "render",
-    "--project", resolve(project),
-    "--name", name,
-    "--output", cliOutput,
-    "--trust-project",
-  ];
-  if (args !== undefined && args !== null && args !== "") {
-    cliArgs.push("--args", typeof args === "string" ? args : JSON.stringify(args));
-  }
-  if (timeout && timeout !== DEFAULT_TIMEOUT_MS) cliArgs.push("--timeout", String(timeout));
-
-  const raw = await runCli(cliPath, cliArgs, timeout + 10000);
-
-  let outputJson = null;
-  try {
-    const text = await readFile(cliOutput, "utf-8");
-    outputJson = JSON.parse(text);
-  } catch {}
-
-  const snapshotPngAbs = cliOutput.replace(/\.json$/i, "") + ".snapshot.png";
-
-  if (outputJson) {
-    const extracted = extractSnapshotDataUrl(outputJson);
-    if (extracted) {
-      try {
-        await writeFile(snapshotPngAbs, extracted.buffer);
-        const summary = {
-          mime: extracted.mime,
-          file: basename(snapshotPngAbs),
-          absolutePath: snapshotPngAbs,
-          dataUrlLength: extracted.dataUrlLength,
-        };
-        replaceSnapshotWithSummary(outputJson, summary);
-      } catch {}
-    }
-
-    if (hasFinalOutput) {
-      try {
-        await writeFile(cliOutput, JSON.stringify(outputJson, null, 2), "utf-8");
-      } catch {}
-    }
-  }
-
-  return {
-    ...raw,
-    parsed: outputJson || raw.parsed,
-    outputFile: cliOutput,
-    outputFileKept: hasFinalOutput,
-    snapshotPngPath: snapshotPngAbs,
-  };
-}
-
-function extractSnapshotDataUrl(json) {
-  if (!json) return null;
-  const candidates = [];
-  if (typeof json.snapshotBase64 === "string") candidates.push(json.snapshotBase64);
-  if (json.snapshot && typeof json.snapshot.dataUrl === "string") candidates.push(json.snapshot.dataUrl);
-  for (const url of candidates) {
-    const m = /^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/.exec(url);
-    if (!m) continue;
-    try {
-      const buffer = Buffer.from(m[2], "base64");
-      if (buffer.length > 0) return { buffer, mime: m[1], dataUrlLength: url.length };
-    } catch {}
-  }
-  return null;
-}
-
-function replaceSnapshotWithSummary(json, summary) {
-  if (Object.prototype.hasOwnProperty.call(json, "snapshotBase64")) {
-    delete json.snapshotBase64;
-  }
-  json.snapshot = { ...summary };
 }
 
 export function normalizeCliResult({ code, stdout, stderr, parsed, timedOut }) {
